@@ -45,6 +45,7 @@
 | `space` | `gen, cx, cy, r, rEq, min, max, pressure, spread` | 每代一次的空间形状。`pressure`（0–1）是墙此刻收缩的力度，`spread` 是玩家最近 10 秒走动范围的回转半径（格）。中心 `(cx, cy)`，`r` 是 64 个半径，第 i 个对应角度 `i × 2π / 64`（角度按 `atan2(dy, dx)` 计算，0 指向 +x，y 轴向下）（单位：格），相邻样本之间线性插值。`rEq` 是同面积圆的半径，`rEq ≤ min` 时行走失败 |
 | `door` | `gen, x, y, m, jumpFrom?` | 门。门会移动：它会慢慢飘向玩家附近的墙，也会瞬移。瞬移的那一代会附带 `jumpFrom: {x, y}`，表示它从哪里消失，可以在那里做一个消散的效果。`(x, y)` 是门脚下的位置（连续坐标，门移动时会变化）；门占 `(floor(x), floor(y))` 这一格和它上方一格（宽 1 格、高 2 格），这两格不会长树。玩家走到离 `(x, y)` 0.9 格以内、且 `m ≥ 0.5` 时就算走进门。`m`（0–1）是显现程度，0 表示门消失了。门显现时每代发一次，消失时再发一次 `m: 0`。门可以在墙外，渲染时不要被墙外的黑暗遮住 |
 | `over` | `reason, gen, seconds, distance, peak, planted, rescue, pushes, blocked, mind, law?` | 这次行走结束。`reason: "collapsed"`：空间塌缩，失败；`reason: "door"`：玩家走进了门，这时附带 `law`（`history` 每次调整 `{gen, lever, from, to, because}`、`lever` 最终杠杆、`pBirth`/`pSurvive` 按邻居数 0–8 的出生和存活概率），用于揭示秘密法则。服务器停止演化、忽略 `pose`、结束录制。发 `reset` 开始新的一局 |
+| `epilogue` | `lines, mock` | 只在 `over` 的 `reason` 是 `door` 之后发一次（几秒后，等语言模型答完）：Yasmine 在门后对整场行走说的话，`lines` 是 5–7 句短句。`mock: true` 表示没有用模型（没配密钥或模型没答上来），是按统计数字拼的几句。之后加入的客户端在 `snapshot.over.epilogue` 里拿到同样的句子 |
 | `rescue` | `gen, seed, ok, gens` | 一颗解救种子的结果。`ok: true`：种下后 `gens` 代内人走出来了（不一定是这颗种子的功劳）；`ok: false`：窗口结束时人仍被困 |
 | `forage` | `gen, ok, sentences, intent, reason, mock, took` 或 `ok:false, error, took` | Kin 向语言模型"觅食"的结果 |
 | `species` | `id, params, born` | 新树种。`params` 是 6 个 0–1 的数：`height, spread, angle, hue, leaf, twist`。相近的概念给出相近的树 |

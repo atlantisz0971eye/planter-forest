@@ -16,6 +16,7 @@ import { Body } from './sim/body.js';
 import { Kin } from './sim/kin.js';
 import { Space } from './sim/space.js';
 import { Law } from './sim/law.js';
+import { epilogue } from './sim/llm.js';
 import { Recorder, replay } from './recorder.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -146,7 +147,20 @@ function endWalk(reason) {
   // only the one who reaches the door is shown the law
   if (reason === 'door') { sim.over.law = sim.law.reveal(); sim.recorder.secret({ t: 'revealed', ...sim.over.law }); }
   broadcast({ t: 'over', ...sim.over });
-  sim.recorder.close();
+  // beyond the door Yasmine speaks once more; the recording stays open until she has
+  if (reason === 'door') farewell(sim); else sim.recorder.close();
+}
+
+// What Yasmine says in the room beyond the door: her answer to the whole walk (sim/llm.js, epilogue). Sent as its own
+// message a few seconds after 'over', and kept on the walk so that anyone who joins late is told it too.
+async function farewell(s) {
+  const said = [...s.world.seeds.values()].filter((d) => d.who === 'ai' && d.text).slice(-6).map((d) => d.text);
+  const ctx = { lang: config.lang, over: s.over, said, fled: s.over.law?.impJumps ?? 0 };
+  const r = await epilogue(ctx, config.llm ? { apiKey: API_KEY, model: MODEL } : {});
+  if (r.error) console.error('epilogue failed, used the stand-in:', r.error);
+  s.over.epilogue = r.lines;
+  if (sim === s) broadcast({ t: 'epilogue', lines: r.lines, mock: r.mock });
+  s.recorder.close();
 }
 
 // The designer can watch the law with ?debug=1. Sent only to those connections, never recorded or broadcast.
