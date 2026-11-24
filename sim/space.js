@@ -31,6 +31,12 @@ export const SPACE_PARAMS = {
   edgeMin: 0.2,     // times areaPerCell, for a seed sown at the centre
   edgeMax: 1.5,     // times areaPerCell, for a seed sown at the wall
   edgePow: 2,
+  // The kin and the human finding each other (sim/kin.js, listen()). Until 2026-11-24 nothing ever gave the space
+  // back except seeds, and in thirteen recorded walks it only ever shrank: a countdown. Now it also breathes with
+  // whether the human comes to what the kin sows.
+  answerRelief: 1.0, // cells every radius gains when the human comes to a sowing, in a small space...
+  reliefFull: 22,    // ...less in a larger one, and nothing at this radius
+  missStep: 0.4,     // cells every radius loses when a sowing is left unanswered
 };
 
 export class Space {
@@ -42,6 +48,7 @@ export class Space {
     this.trail = []; this.pressure = 0; this.spreadR = 0; // [t, x, y] of the human's recent path
     this.mods = { shrink: 1, spreadK: 1, edge: 1, area: 1 }; // set by the secret law; nobody is told
     this.stat = { gained: 0, edgeGained: 0 };                // room made, and how much of it was made at the wall
+    this.owed = 0;                                           // radius to give or take at the next update (see ease())
   }
 
   get dTheta() { return TAU / this.p.n; }
@@ -71,14 +78,23 @@ export class Space {
     return edgeMin + (edgeMax - edgeMin) * Math.pow(f, edgePow);
   }
 
-  // Push the wall out where these cells were sown.
-  expand(cells) {
+  // The human came to what the kin sowed, or let it go unanswered: the wall gives way a little all round, or comes
+  // in a little. Applied at the next update(), so that trees the wall passes over are pressed inward like any others.
+  ease(came) {
+    const p = this.p;
+    this.owed += came ? p.answerRelief * Math.max(0, 1 - this.rEq() / p.reliefFull) : -p.missStep;
+  }
+
+  // Push the wall out where these cells were sown. judged: whether the secret law counts this sowing when it decides
+  // that someone is making room at the wall and should be answered (it counts the human's; the kin's it lets be,
+  // or it would spend the walk undoing what she does to hold the fog off them).
+  expand(cells, judged = true) {
     const { n, spread, areaPerCell, rMax } = this.p, dT = this.dTheta, k = Math.ceil(spread * 2);
     let wsum = 0; const w = []; for (let j = -k; j <= k; j++) { const v = Math.exp(-(j * j) / (2 * spread * spread)); w.push(v); wsum += v; }
     for (const [x, y] of cells) {
       const dx = x + 0.5 - this.cx, dy = y + 0.5 - this.cy, th = Math.atan2(dy, dx), c = Math.round((((th / TAU) % 1) + 1) % 1 * n);
       const R = this.radiusAt(th), dist = Math.hypot(dx, dy), area = areaPerCell * this.mods.area * this.reach(dist, R);
-      this.stat.gained += area; if (dist / Math.max(R, 1) > 0.7) this.stat.edgeGained += area;
+      if (judged) { this.stat.gained += area; if (dist / Math.max(R, 1) > 0.7) this.stat.edgeGained += area; }
       for (let j = -k; j <= k; j++) {
         const i = (((c + j) % n) + n) % n;
         this.r[i] = Math.min(rMax, this.r[i] + (area * w[j + k]) / wsum / (Math.max(this.r[i], 1) * dT));
@@ -114,6 +130,10 @@ export class Space {
     while (this.trail.length && this.trail[0][0] < now - this.p.window) this.trail.shift();
     this.pressure = this.pressureNow(body, now);
     if (this.pressure > 0) for (let i = 0; i < this.r.length; i++) this.r[i] = Math.max(0.5, this.r[i] - this.p.shrink * this.mods.shrink * this.pressure * dt);
+    if (this.owed) {
+      for (let i = 0; i < this.r.length; i++) this.r[i] = Math.min(this.p.rMax, Math.max(0.5, this.r[i] + this.owed));
+      this.owed = 0; this.peak = Math.max(this.peak, this.rEq());
+    }
     return old;
   }
 

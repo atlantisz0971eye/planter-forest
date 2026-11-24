@@ -39,7 +39,8 @@ export const KIN_PARAMS = {
   forageHunger: 0.3,                 // forage when this hungry, or when there is nothing left to sow
   witherProb: 0.05,                  // per generation, for each cell of a forgotten species
   nearD: 4, farD: 14,                // planting distance at full and at no dominance
-  rescueDelay: 1.0,                  // seconds the human must be held before the kin tries to free them
+  rescueDelay: 0.7,                  // seconds the human must be held before the kin tries to free them
+                                     // (1.0 until 2026-11-24: in first person nobody leans on a tree that long. See body.js.)
   urgeRescue: 0.12,                  // extra urge per moment while the human is held (a rescue seed every few seconds)
   rescueForageGapMs: 6000,           // it forages sooner when it has nothing to sow and the human is held
   rescueWindow: 10,                  // generations for the human to walk free before a rescue counts as failed
@@ -209,6 +210,7 @@ export class Kin {
       this.expectNow = 1;
       if (ok) { this.meal = [...(this.meal || []), c.text]; this.answers.met++; } else this.answers.missed++;
       this.answerLog.push({ text: c.text, ok }); if (this.answerLog.length > 12) this.answerLog.shift();
+      if (sp) sp.ease(ok); // found, the fog gives way a little; left waiting, it comes in
       this.emit({ t: 'answer', gen, seed: c.id, ok, after: Math.round((now - c.at) * 10) / 10 });
     };
     const met = this.calls.find((c) => near(c) <= R);
@@ -299,8 +301,9 @@ export class Kin {
     const sd = this.world.nextSeed = (this.world.nextSeed || 0) + 1;
     const seed = { id: sd, gen: this.world.gen, x: Math.round(cx), y: Math.round(cy), ...seedInfo };
     this.world.seeds.set(sd, seed);
-    // sowing makes room (pushes the wall out where it is sown, before planting, so a seed at the edge fits)
-    if (this.world.space) this.world.space.expand(cells);
+    // sowing makes room (pushes the wall out where it is sown, before planting, so a seed at the edge fits).
+    // The secret law does not hold her sowing against the human (space.js, expand()).
+    if (this.world.space) this.world.space.expand(cells, false);
     const planted = this.world.plant(cells, { ...lineage, sd });
     this.emit({ t: 'plant', seed, cells: planted.length });
     // She waits to feel them come to it: to the middle of what actually took root. (Not a rescue: that is sown

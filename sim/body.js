@@ -14,6 +14,9 @@ export const BODY_PARAMS = {
   moving: 0.4,        // cells per second: above this the body is walking
   stepCells: 4,       // a small seed every this many cells walked: the more you walk, the more trees
   pushEvery: 1.5,     // seconds of pushing against trees before the push plants a seed into them
+  pushFade: 0.5,      // seconds of that pushing forgotten per second of walking free. (It used to be forgotten all at
+                      // once, so only one unbroken push of 1.5 s counted: in thirteen first-person walks, that
+                      // happened once. Walking in 3D slides off a trunk long before then.)
   turnDeg: 100,       // a change of direction this sharp within `turnWindow` seconds is a hesitation
   turnWindow: 1.2,
   hesitateGap: 12,    // seconds between unstable seeds
@@ -68,7 +71,7 @@ export class Body {
       return out;
     }
     if (this.blockedSince !== null) { this.totals.frees++; if (this.episodePushes > 0) this.totals.pushFrees++; } // walking again
-    this.blockedSince = null; this.wallSince = null; this.pushAcc = 0;
+    this.blockedSince = null; this.wallSince = null; this.pushAcc = Math.max(0, this.pushAcc - dt0 * p.pushFade);
     const step = Math.hypot(x - this.x, y - this.y);
     this.x = x; this.y = y; this.h = h;
     this.poses.push([t, x, y]); while (this.poses.length && this.poses[0][0] < t - 0.6) this.poses.shift();
