@@ -1,0 +1,7 @@
+recordings/*.jsonl
+.env
+.env.local
+
+# macOS sidecar files from the copy to Windows
+._*
+.DS_Store

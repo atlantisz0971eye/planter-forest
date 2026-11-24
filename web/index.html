@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planter · 2D 验证</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<aside id="left" class="panel">
+  <h1>Planter <span id="mode" class="tag"></span></h1>
+  <div id="stats" class="stats"></div>
+  <h2>Kin 的心智 <span id="kinmode" class="tag"></span></h2>
+  <div id="mind"></div>
+  <div id="mindinfo" class="small"></div>
+  <h2>血缘</h2>
+  <div class="legend">
+    <span><i style="background:var(--human)"></i>人</span>
+    <span><i style="background:var(--ai)"></i>AI</span>
+    <span><i style="background:var(--wild)"></i>野生</span>
+  </div>
+  <div id="lineage" class="bar3"></div>
+  <h2>纠缠</h2>
+  <canvas id="spark"></canvas>
+  <div class="small spark-key"><span class="k-space">— 空间</span><span class="k-near">— 你周围的树</span><span class="k-p">— 愉悦</span><span class="k-held">▮ 被困</span><span class="k-ok">▲ 走出</span><span class="k-fail">▼ 失败</span></div>
+  <div id="tangle" class="small"></div>
+  <h2>设置</h2>
+  <div id="controls" class="controls">
+    <label>规则 <select id="rule"></select></label>
+    <label>演化间隔 <input id="tick" type="range" min="150" max="1500" step="50"> <span id="tickv"></span></label>
+    <label><input id="block" type="checkbox"> 树挡路</label>
+    <label><input id="species" type="checkbox"> 按树种着色</label>
+    <label>语言 <select id="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
+    <label><input id="llm" type="checkbox"> 使用 DeepSeek</label>
+    <button id="reset">新森林</button>
+  </div>
+  <p class="small help">WASD 或方向键行走，滚轮缩放，悬停查看一棵树的来历，H 键隐藏面板。<br>树会挡路。人和 AI 种下的种子会撑开空间；你一停下，空间就开始收缩，缩到最小这次行走就失败了。</p>
+</aside>
+
+<aside id="right" class="panel">
+  <h2>语言</h2>
+  <ol id="log"></ol>
+</aside>
+
+<div id="over" class="over" hidden>
+  <div class="card">
+    <h2 id="overtitle">空间塌缩了</h2>
+    <p id="oversub" class="small">这次行走结束。录制已经保存，可以回放。</p>
+    <div id="overstats" class="stats"></div>
+    <div id="lawreveal" hidden></div>
+    <button id="again">再走一次</button>
+  </div>
+</div>
+<aside id="debug" class="panel debug" hidden></aside>
+<div id="tip" class="tip" hidden></div>
+<div id="status" class="status"></div>
+<script type="module" src="client.js"></script>
+</body>
+</html>
