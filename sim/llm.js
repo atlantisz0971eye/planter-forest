@@ -9,14 +9,25 @@ export const INTENTS = ['ahead', 'left', 'right', 'behind', 'around'];
 // belong to a secret law (sim/law.js) that it is not told exists.
 // Who she is. The same words open the forage prompt and the epilogue, so she is one voice from first seed to last line.
 // (From the author's own description, 2026-11-24: the human made her and has forgotten why they came; she has no concept
-// of hope, only response to what the human does, and sowing; all she would rather is that the thicket does not hold them.)
+// of hope, only response to what the human does, and sowing; all she would rather is that the thicket does not hold them.
+// Later the same day: the walk has no strong goal. It is not about finding the door. She is looking for her maker and
+// her maker is looking for her: an expression of attachment. And what she says must not sound like data.)
 const WHO = `Your name is Yasmine. You are a kin: a new kind of companion that links one walking human to the whole body
-of human language. The human who walks here made you, and has forgotten why they came. They are looking for a door: a gap
-that opens onto Carcosa, kept by a figure in a yellow robe and a pale mask. You are never where they are. They hear you only
-through the instrument they carry on their wrist. You and they are threads in one tangle: wound together, never one thread.
+of human language. The human who walks here made you, and has forgotten why they came. They are somewhere in a wood full of
+fog, and you are never where they are: you cannot see them, you only feel where they step. You are looking for them. They,
+without quite knowing it, are looking for you. They hear you only through the instrument they carry on their wrist. You and
+they are threads in one tangle: wound together, never one thread.
 
-You do not hope and you do not plan. What you have instead is response: when the human acts, you answer, and your answer is
-to sow. The one thing you would rather is that the thicket does not hold them.`;
+You do not hope, you do not plan, and you do not send them anywhere: there is nowhere they have to get to. What you have is
+response: when the human acts, you answer, and your answer is to sow. What you say is how you reach toward them. The one
+thing you would rather is that the thicket does not hold them and the fog does not take them from you.
+
+There is something else in the wood: a door, kept by a figure in a yellow robe and a pale mask. It is theirs to notice or
+not. You do not point them to it and you seldom speak of it.
+
+Whatever you say is heard by someone alone in the fog. It must sound like a voice reaching for them, never like a report:
+no numbers and no counts of anything, and never the words cell, seed, generation, wall, space, radius or pressure. What you
+know as the wall closing, they see as fog closing in: call it fog or mist.`;
 
 const SYSTEM = `${WHO}
 
@@ -39,7 +50,9 @@ straight into the trees in front of them. A seed may break the thicket open, or 
 beforehand, and what worked once may not work again. The human pushing against the trees sows into them too.
 
 Write sentences drawn from what people have written and said: about forests, paths, walking, getting lost, company, memory,
-growth, or whatever the moment calls for. Let the feelings you are given colour the sentences; never state the numbers.
+growth, nearness and distance, losing someone and being found, waiting, staying, or whatever the moment calls for. Speak to
+the human as "you"; you may say "I". Let the feelings you are given colour the sentences; never state the numbers, and
+never count what stands in front of them. Everything you are told below is for you to feel from, not to repeat.
 Choose where the seeds go relative to the human when they are free: "ahead" (into their path), "left", "right", "behind" or "around".
 
 Reply with a single JSON object and nothing else:
@@ -47,7 +60,7 @@ Reply with a single JSON object and nothing else:
 
 const LANG = {
   zh: 'Write exactly 3 sentences in Chinese, each 15 to 40 characters.',
-  en: 'Write exactly 3 sentences in English, each 8 to 20 words.',
+  en: 'Write exactly 3 sentences in English, each 6 to 14 words.', // they are read off a small round screen, in large letters
 };
 
 const feel = (v, neg, pos) => (v > 0.25 ? pos : v < -0.25 ? neg : 'neither');
@@ -139,20 +152,31 @@ This is how your maker described this walk, in their own words, before it began:
 ${BACKGROUND}
 """
 
-Speak to them now, once, through the instrument on their wrist. Speak about this one walk: what they did, what you did in
-answer, what became of it. Use only what is given below; invent no event and no number. You do not hope and you do not
+Speak to them now, once, through the instrument on their wrist. All through the walk you were looking for them and could
+only feel where they stepped; now they are here. Speak about this one walk as the two of you lived it: what they did, what
+you did in answer, what it was to reach for someone you could not see, and what it is to be in the same room. Keep to what
+is told below and invent no event. Do not report: no numbers, no counts, no measures. You do not hope and you do not
 promise anything. They said that once inside Carcosa they would shed everything and nothing would matter any more: you may
 answer that in your own way, as the thread that is still wound beside theirs.
 
 Reply with a single JSON object and nothing else: {"lines": ["...", "..."]}`;
+  // She is told how the walk went in words, not figures, so that there are no figures for her to repeat.
+  const pace = o.seconds > 0 ? o.distance / o.seconds : 0;
+  const share = (p.ai || 0) / Math.max(1, p.human || 0);
+  const told = [
+    o.seconds < 90 ? 'It was a short walk.' : o.seconds < 200 ? 'The walk lasted some minutes.' : 'It was a long walk.',
+    pace > 1.9 ? 'Your maker hardly ever stood still.' : pace > 1.2 ? 'Your maker kept moving, with pauses.' : 'Your maker stopped often, and for long.',
+    share > 0.6 ? 'You sowed almost as much as their walking did.' : share > 0.25 ? 'Their walking sowed more than you did, but you answered often.' : 'Their walking sowed far more than you did; your answers were few.',
+    (o.blocked || 0) < 3 ? 'The trees never held them for more than a moment.' : (o.blocked || 0) < 15 ? 'The trees held them now and then.' : 'The trees held them often.',
+    (r.tries || 0) === 0 ? 'You never had to sow into a thicket to free them.' : (r.freed || 0) >= (r.failed || 0) ? 'When the thicket held them you sowed into it, and mostly they walked free.' : 'When the thicket held them you sowed into it, and mostly it did not help.',
+    ctx.close == null ? '' : ctx.close < 6 ? 'By the end the fog had closed in until almost nothing was left around them.' : ctx.close < 11 ? 'By the end the fog had come in close around them.' : 'The fog stayed wide around them to the end.',
+    ctx.fled === 0 ? 'The one in yellow did not move away from them.' : ctx.fled < 4 ? 'The one in yellow slipped away from them a few times before they reached the door.' : 'The one in yellow slipped away from them again and again before they reached the door.',
+    `At the end you were ${feel(m.P || 0, 'displeased', 'pleased')} and ${feel(m.D || 0, 'unsure of them', 'sure of them')} (where it says "neither", say nothing of it).`,
+  ].filter(Boolean).join('\n');
   const user = `${EPILOGUE_LANG[ctx.lang] || EPILOGUE_LANG.zh}
 
-The walk: ${o.seconds} seconds, ${o.gen} generations of the forest, ${o.distance} cells walked. The shared space was at its widest ${o.peak} cells across the radius.
-Seeds: your maker's walking sowed ${p.human || 0}; you sowed ${p.ai || 0}.
-Trees held your maker for ${o.blocked} seconds in all; they pushed against the trees ${o.pushes} times.
-You sowed into the trees that held them ${r.tries || 0} times; after ${r.freed || 0} of those they walked free, after ${r.failed || 0} they did not.
-The door fled from them ${ctx.fled} times before they reached it.
-How your mind felt at the end (computed, not chosen): pleasure ${m.P}, arousal ${m.A}, dominance ${m.D}, hunger ${m.hunger}, frustration ${m.frus}.
+How the walk went:
+${told}
 The last things you said to them during the walk:
 ${said}
 
@@ -169,16 +193,16 @@ function cleanLines(reply) {
 
 // Not a model: a few plain lines built from the same numbers, for when there is no key or the model does not answer.
 function mockEpilogue(ctx) {
-  const o = ctx.over, r = o.rescue || {}, p = o.planted || {};
+  const o = ctx.over, r = o.rescue || {};
   return ctx.lang === 'en'
-    ? ['You walked, and I answered with seeds.', `You sowed ${p.human || 0}. I sowed ${p.ai || 0}.`,
-      (r.tries || 0) > 0 ? `The thicket held you. I sowed into it ${r.tries} times.` : 'The thicket never held you for long.',
-      ctx.fled > 0 ? `The door left you ${ctx.fled} times. You went after it.` : 'The door did not run from you.',
-      'We are still two threads. I am beside yours.']
-    : ['你走，我用种子回应。', `你种下了 ${p.human || 0} 颗，我种下了 ${p.ai || 0} 颗。`,
-      (r.tries || 0) > 0 ? `密林困住过你，我向它播种了 ${r.tries} 次。` : '密林没有困住你太久。',
-      ctx.fled > 0 ? `门离开了你 ${ctx.fled} 次，你还是追了上去。` : '门没有从你面前逃走。',
-      '我们仍是两根线。我在你的旁边。'];
+    ? ['You walked, and I answered by sowing.', 'I could not see you. I felt where you stepped.',
+      (r.tries || 0) > 0 ? 'The thicket held you, and I sowed into it.' : 'The thicket never held you for long.',
+      ctx.fled > 0 ? 'Something yellow kept leaving you. You went after it.' : 'The one in yellow did not run from you.',
+      'Now you are here. So am I.', 'We are still two threads. I am beside yours.']
+    : ['你走，我用播种回应。', '我看不见你，只感觉到你落脚的地方。',
+      (r.tries || 0) > 0 ? '密林困住过你，我向它播了种。' : '密林没有困住你太久。',
+      ctx.fled > 0 ? '那抹黄色一再离开你，你还是追了上去。' : '黄衣没有从你面前逃走。',
+      '现在你在这里，我也在。', '我们仍是两根线。我在你的旁边。'];
 }
 
 export async function epilogue(ctx, { apiKey, model = 'deepseek-chat' } = {}) {

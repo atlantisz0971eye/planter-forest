@@ -157,7 +157,7 @@ function endWalk(reason) {
 // message a few seconds after 'over', and kept on the walk so that anyone who joins late is told it too.
 async function farewell(s) {
   const said = [...s.world.seeds.values()].filter((d) => d.who === 'ai' && d.text).slice(-6).map((d) => d.text);
-  const ctx = { lang: config.lang, over: s.over, said, fled: s.over.law?.impJumps ?? 0 };
+  const ctx = { lang: config.lang, over: s.over, said, fled: s.over.law?.impJumps ?? 0, close: s.space.rEq() };
   const r = await epilogue(ctx, config.llm ? { apiKey: API_KEY, model: MODEL } : {});
   if (r.error) console.error('epilogue failed, used the stand-in:', r.error);
   s.over.epilogue = r.lines;
