@@ -24,7 +24,19 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const TAU = Math.PI * 2;
 
 export const LAW_PARAMS = {
-  period: 20,         // generations between judgements
+  // ---- how the forest grows (2026-11-24, for the first-person game: a maze of slow walls, not Conway's flicker).
+  // Trees stand in lines that last (a tree with 1-4 neighbours lives), a line creeps forward from its tip, and a
+  // slow erosion keeps the whole at a steady density, so there is always a way through. See apply() and creeps().
+  // Tried against the real sim: density holds near 0.25, 96-99% of the open ground stays reachable, and about 6% of
+  // the trees change per generation (Conway: 83%). Conway itself is still there as config rule 'conway'.
+  density: 0.24,      // share of the space the forest settles at
+  erode0: 0.008,      // chance per generation that a tree dies, at that density...
+  erodeK: 0.4,        // ...rising by this much per unit of density above it (and falling below)
+  erodeW: [2, 0.2, 1.5, 3], // how hard erosion bites a tree with 1, 2, 3, 4 neighbours: tips and knots go first,
+                            // the middle of a wall hardly at all
+  sprout0: 0.03, sproutK: 0.3, // chance of a birth among exactly 3 neighbours, falling as the forest fills
+  creep0: 0.15, creepK: 1.2,   // chance per generation that a wall grows one tree from its tip, likewise
+  period: 10,         // generations between judgements (a generation now takes about a second)
   // lever limits
   crowdMax: 0.7, fertilityMax: 0.6, spreadMax: 1.8, edgeMin: 0.4, areaMin: 0.6, shrinkMax: 1.6,
   // how far one judgement moves a lever
@@ -48,7 +60,7 @@ export const LAW_PARAMS = {
   lureFar: 14,        // cells: farther than this from the human, it drifts back to draw them on
   lureBeyond: 2.5,    // or this far beyond the wall
   lureSpeed: 0.9,     // cells per second
-  warmup: 120,        // generations the law only watches before it first acts
+  warmup: 60,         // generations the law only watches before it first acts
   mercyAbove: 1,      // it lets go only when the space is within this many cells of collapse
   mercyEvery: 3,      // and then not again for this many judgements
 };
@@ -70,19 +82,43 @@ export class Law {
     // the door
     this.door = null; // { x, y, m }
     this.imp = { jumps: 0, pending: null, lureOffset: null, luring: false }; this.events = []; this.lastMercy = -1e9;
+    this.over = 0; this.pCreep = 0; // how far the forest is above its density, and the chance a wall creeps
     this.apply();
   }
 
   freshWindow() { return { ticks: 0, pressure: 0, blocked: 0, near: 0 }; }
 
   // ---------- growth ----------
+  // The server tells the law how full the space is (live cells / area) before every generation.
+  regulate(density) {
+    // the fertility lever also raises the density the forest settles at
+    this.over = density - (this.p.density + 0.1 * this.lever.fertility);
+    this.apply();
+  }
+
   apply() {
-    const { crowd, fertility } = this.lever;
-    this.pSurvive = CONWAY_S.map((v, n) => clamp(v + crowd * ([0, 0, 0, 0, 1, 0.8, 0.5, 0.3, 0.2][n]), 0, 1));
-    this.pBirth = CONWAY_B.map((v, n) => clamp(v + fertility * ([0, 0, 0.25, 0, 0.3, 0, 1, 0, 0][n]), 0, 1));
+    const { crowd, fertility } = this.lever, p = this.p, over = this.over;
+    const e = clamp(p.erode0 + p.erodeK * over, 0.003, 0.4);
+    const keep = (n) => (n >= 1 && n <= 4 ? clamp(1 - e * p.erodeW[n - 1], 0, 1) : 0);
+    // crowd: crowded trees learn to survive. fertility: more trees are born.
+    this.pSurvive = CONWAY_S.map((_, n) => clamp(keep(n) + crowd * ([0, 0, 0, 0, 1, 0.8, 0.5, 0.3, 0.2][n]), 0, 1));
+    const sprout = clamp(p.sprout0 - p.sproutK * over, 0.01, 1);
+    this.pBirth = CONWAY_B.map((v, n) => clamp(v * sprout + fertility * ([0, 0, 0.06, 0, 0.3, 0, 1, 0, 0][n]), 0, 1));
+    this.pCreep = clamp((p.creep0 - p.creepK * over) * (1 + fertility), 0, 1);
   }
   born(n) { const p = this.pBirth[n]; return p >= 1 || (p > 0 && this.random() < p); }
   survives(n) { const p = this.pSurvive[n]; return p >= 1 || (p > 0 && this.random() < p); }
+
+  // A wall creeps: an empty cell whose only neighbour is the tip of a straight run of two or more trees may join
+  // the run. It never grows into a cell that touches anything else, so walls stop one step short of each other
+  // and the gaps between them stay open.
+  creeps(x, y, parents, world) {
+    if (parents.length !== 1 || this.pCreep <= 0) return false;
+    const tip = parents[0], dx = x - tip.x, dy = y - tip.y;
+    if (dx && dy) return false;
+    if (!world.get(tip.x - dx, tip.y - dy)) return false;
+    return this.random() < this.pCreep;
+  }
 
   // the wall's laws, as multipliers on space.js's parameters
   spaceMods() { const l = this.lever; return { shrink: l.shrink, spreadK: l.spread, edge: l.edge, area: l.area }; }

@@ -187,7 +187,8 @@ export class World {
       for (const [dx, dy] of NB) { const c = this.cells.get(key(x + dx, y + dy)); if (c && live(c.x, c.y)) parents.push(c); }
       const cur = this.cells.get(k);
       if (cur) { if (!survives(parents.length)) deaths.push(k); }
-      else if (parents.length && born(parents.length)) births.push({ x, y, parents });
+      // A law may also let a wall of trees creep forward from its tip (law.creeps), which no neighbour count can say.
+      else if (parents.length && (born(parents.length) || (law && law.creeps && law.creeps(x, y, parents, this)))) births.push({ x, y, parents });
     }
     for (const k of deaths) this._kill(k);
     this.gen++;

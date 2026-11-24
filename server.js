@@ -40,6 +40,8 @@ const REPLAY = arg('--replay'), SPEED = Number(arg('--speed') || 1);
 const PORT = Number(arg('--port') || process.env.FOREST_PORT || 8791);
 // 127.0.0.1 by default; set FOREST_HOST=0.0.0.0 to let a renderer on another machine connect.
 const HOST = process.env.FOREST_HOST || '127.0.0.1';
+// Generations are this many ticks apart (FOREST_LIFE_EVERY=1 restores the 2D pace of one per tick).
+const LIFE_EVERY = Math.max(1, Math.round(Number(process.env.FOREST_LIFE_EVERY) || 2));
 const API_KEY = process.env.DEEPSEEK_API_KEY || '';
 const MODEL = process.env.DEEPSEEK_MODEL === 'deepseek-reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
 
@@ -103,7 +105,14 @@ function tick() {
     world.compress(oldR); flushDiff('space');
     const mind = kin.moment(body, now); flushDiff('kin');
     if (secret) for (const [x, y] of law.doorCells()) world.kill(x, y); // no tree grows where the door stands
-    world.step(body.x, body.y); flushDiff('tick');
+    // The forest grows only every LIFE_EVERY ticks: walls, the kin and the door keep their half-second pace, but
+    // trees come and go slowly enough to be watched from among them (first person).
+    sim.ticks = (sim.ticks || 0) + 1;
+    if (sim.ticks % LIFE_EVERY === 0) {
+      if (secret) law.regulate(world.cells.size / Math.max(1, space.area()));
+      world.step(body.x, body.y);
+    }
+    flushDiff('tick');
     broadcast({ t: 'space', gen: world.gen, ...space.wire() });
     broadcast({ t: 'mind', gen: world.gen, ...mind });
     let entered = null;
