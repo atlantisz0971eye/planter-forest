@@ -93,10 +93,12 @@ function flushDiff(cause) {
 }
 
 const hasPlayer = () => [...clients].some((c) => c.role === 'player');
+// The walker can ask everything to wait (while they read what the game has to tell them before it starts).
+const held = () => [...clients].some((c) => c.role === 'player' && c.hold);
 const seconds = () => performance.now() / 1000;
 
 function tick() {
-  if (!REPLAY && sim && !sim.over && hasPlayer()) {
+  if (!REPLAY && sim && !sim.over && hasPlayer() && !held()) {
     const { world, body, kin, space, law } = sim, now = seconds(), secret = config.rule === 'secret';
     const dt = sim.lastTick === null ? 0 : Math.min(1, now - sim.lastTick); sim.lastTick = now; sim.played += dt;
     // the wall's laws are the secret law's to bend
@@ -128,7 +130,7 @@ function tick() {
     }
     if (entered) endWalk('door');
     else if (space.collapsed()) endWalk('collapsed');
-  } else if (sim && !hasPlayer()) sim.lastTick = null; // nobody walking: the space waits too
+  } else if (sim && (!hasPlayer() || held())) sim.lastTick = null; // nobody walking: the space waits too
   // the forest's clock follows the kin's arousal: stirred, it runs faster
   const A = sim?.kin.state?.A ?? 0;
   setTimeout(tick, config.tickMs * clamp(2 ** (-0.6 * A), 0.5, 2));
@@ -172,7 +174,21 @@ function sendDebug(client = null) {
 
 function onMessage(client, text) {
   let m; try { m = JSON.parse(text); } catch { return; }
-  if (m.t === 'pose' && client.role === 'player' && !sim.over) {
+  if (m.t === 'hold' && client.role === 'player') {
+    const on = m.on === true;
+    if (client.hold && !on && !sim.over) {
+      // Let go. A walk that had not begun begins now, from the same forest with every clock at zero (the kin,
+      // the law and the body all keep time, and none of them should count the wait). One already under way
+      // goes on; only the standing-still is forgotten.
+      if (sim.played < 1) {
+        client.hold = false;
+        newSim(sim.seed);
+        const snap = JSON.stringify(snapshot());
+        for (const c of clients) c.conn.send(snap);
+      } else { sim.lastTick = null; sim.body.stillSince = null; sim.body.lastT = null; }
+    }
+    client.hold = on;
+  } else if (m.t === 'pose' && client.role === 'player' && !sim.over && !client.hold) {
     const x = Number(m.x), y = Number(m.y), h = Number(m.h) || 0;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const blocked = m.blocked === true, wall = !blocked && m.wall === true;
