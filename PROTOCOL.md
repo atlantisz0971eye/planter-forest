@@ -53,6 +53,7 @@
 | `mind` | `gen, P, A, D, mood, energy, hunger, frus, surprise, nodes, winner, rumination, urge, queue, mode, known, blocked, near, rescue, pushes, danger` | 每代一次的心智状态。P/A/D 在 −1 到 1 之间，其余大多在 0 到 1 之间。`mode`：`idle`、`foraging`、`sowing`、`rescuing`、`breathing`（空间快塌，正在撑开空间）。`danger`（0–1）是空间离塌缩有多近。`near`：人周围 10 格内的活细胞数；`rescue`：`{tries, freed, failed, pending}`；`pushes`：人推树的累计次数 |
 | `player` | `x, y, h, blocked, wall` | 玩家位置和是否被挡住，转发给 viewer（以及回放） |
 | `config` | `config` | 设置被修改了 |
+| `answer` | `gen, seed, ok, after` | AI 的每次播种（解救除外）是一次“呼唤”：玩家在 20 秒内走到离那片树中心 3.5 格以内，`ok: true`，那句话这时才喂给心智；否则 `ok: false`，是一次落空。`seed` 是那颗种子的 id，`after` 是过了几秒。`mind.calls` 是累计的 `{met, missed, pending}`，`over.calls` 是整局的 `{met, missed}` |
 | `end` | | 回放结束 |
 
 建议把心智接到环境上（这只是起点，可以改）：P → 光的冷暖和色调、开花；A → 风、粒子、雾的流动（服务器已经让演化速度随 A 变快）；D → 可以影响 AI 树离玩家路径的远近感；hunger → 画面的饱和度降低；`rescuing` → 紧张感的后期效果；`space.pressure` → 墙的颜色、雾的浓度、镜头的压低程度。

@@ -49,6 +49,18 @@ export const KIN_PARAMS = {
   urgeBreath: 0.25,                  // extra urge per moment at full danger
   breathForageGapMs: 6000,           // and it forages sooner
   mind: { eBase: 0.0015, eFact: 0.1 }, // overrides of learn.js MIND_PARAMS, tuned to a 2 Hz forest
+  // What feeds her (2026-11-24). It used to be the sentences themselves, the moment the model returned them: she was
+  // fed every fifteen seconds whatever the human did, so she never hungered, was never disappointed, and her feelings
+  // never moved (in thirteen recorded walks her arousal was -0.3 from first moment to last). Now each sowing is a
+  // call: she waits to feel the human come to it. If they come within answerRadius cells inside answerWindow
+  // seconds, the sentence feeds her; if they do not, it is a disappointment. (In those same walks, a walker who was
+  // not trying came this near to about half of what she sowed in the open.)
+  answerRadius: 3.5,                 // cells from the middle of what she planted...
+  answerShare: 0.3, answerMin: 1.5,  // ...but never more than this share of the space's radius (and never less than answerMin):
+                                     // in a small space everything is near, and coming to her must still be something done
+  answerWindow: 20,                  // seconds she waits
+  thinFare: 0.12,                    // words alone keep her from starving to silence: foraging lifts her energy to this, never above
+  queueMax: 6,                       // unsown sentences kept; older ones are dropped
 };
 
 export class Kin {
@@ -60,6 +72,7 @@ export class Kin {
     this.random = rng(seed ^ 0xa11ce);
     this.queue = []; this.pending = false; this.lastForage = -1e9; this.urge = 0;
     this.expectNow = 0; this.meal = null; this.mode = 'idle'; this.momentN = 0;
+    this.calls = []; this.answers = { met: 0, missed: 0 }; this.answerLog = []; this.now = 0; this.lastAt = null;
     this.species = new Map(); this.forgotten = new Set(); this.visits = new Map(); this.sown = []; this.state = null;
     this.proj = Array.from({ length: 6 }, () => Array.from({ length: FEATURES + FACT_DIM }, () => this.random() * 2 - 1));
   }
@@ -123,7 +136,7 @@ export class Kin {
 
   // now in seconds
   moment(body, now) {
-    const m = this.mind, p = this.p; this.momentN++;
+    const m = this.mind, p = this.p; this.momentN++; this.now = now;
     this.blocked = body.blockedFor(now); this.pushes = body.totals.pushes;
     this.near = this.world.around(body.x, body.y, 10).n;
     const held = this.blocked > p.rescueDelay;
@@ -137,6 +150,8 @@ export class Kin {
 
     // did the last rescues work? judged on the moment the human walks free, or when the window closes
     this.judge(body);
+    // did they come to what she sowed? (one answer or one silence at a time; a rescue judged this moment goes first)
+    this.listen(body, now);
 
     // sow: arousal builds the urge; a held human builds it fast, and then the sentence goes into the thicket
     const sp = this.world.space;
@@ -171,8 +186,35 @@ export class Kin {
       blocked: Math.round((this.blocked || 0) * 10) / 10, // seconds the human has been pushing against trees
       near: this.near,                                     // live cells within 10 of the human
       rescue: { ...this.rescues, pending: this.trials.length }, danger: r3(this.danger || 0),
+      calls: { ...this.answers, pending: this.calls.length }, // her sowings the human came to, did not come to, and the ones she still waits on
       pushes: this.pushes,
     };
+  }
+
+  // Each sowing is a call. The human answers it by coming to it: then, and only then, the sentence feeds her.
+  // A call nobody comes to is a disappointment, the same kind as a rescue that did not work.
+  listen(body, now) {
+    const from = this.lastAt || [body.x, body.y]; this.lastAt = [body.x, body.y];
+    if (!this.calls.length || this.expectNow) return;
+    const sp = this.world.space, gen = this.world.gen;
+    const R = sp ? clamp(this.p.answerShare * sp.rEq(), this.p.answerMin, this.p.answerRadius) : this.p.answerRadius;
+    // nearest the human came to (x, y) since the last moment: they move more than a cell between two moments
+    const near = (c) => {
+      const dx = body.x - from[0], dy = body.y - from[1], len2 = dx * dx + dy * dy;
+      const t = len2 > 1e-9 ? clamp(((c.x - from[0]) * dx + (c.y - from[1]) * dy) / len2, 0, 1) : 0;
+      return Math.hypot(from[0] + dx * t - c.x, from[1] + dy * t - c.y);
+    };
+    const settle = (c, ok) => {
+      this.calls.splice(this.calls.indexOf(c), 1);
+      this.expectNow = 1;
+      if (ok) { this.meal = [...(this.meal || []), c.text]; this.answers.met++; } else this.answers.missed++;
+      this.answerLog.push({ text: c.text, ok }); if (this.answerLog.length > 12) this.answerLog.shift();
+      this.emit({ t: 'answer', gen, seed: c.id, ok, after: Math.round((now - c.at) * 10) / 10 });
+    };
+    const met = this.calls.find((c) => near(c) <= R);
+    if (met) return settle(met, true);
+    const late = this.calls.find((c) => now - c.at > this.p.answerWindow);
+    if (late) settle(late, false);
   }
 
   judge(body) {
@@ -261,6 +303,12 @@ export class Kin {
     if (this.world.space) this.world.space.expand(cells);
     const planted = this.world.plant(cells, { ...lineage, sd });
     this.emit({ t: 'plant', seed, cells: planted.length });
+    // She waits to feel them come to it: to the middle of what actually took root. (Not a rescue: that is sown
+    // where they already stand, and is judged by whether they walk free.)
+    if (!seedInfo.rescue && planted.length) {
+      const at = planted.reduce((s, c) => [s[0] + c[0] + 0.5, s[1] + c[1] + 0.5], [0, 0]).map((v) => v / planted.length);
+      this.calls.push({ id: sd, text: seedInfo.text, x: at[0], y: at[1], at: this.now });
+    }
     return seed;
   }
 
@@ -299,6 +347,7 @@ export class Kin {
       held: body.blockedSince !== null, pushes: walk.pushes, ahead: this.ahead(body).length,
       space: w.space ? { r: Math.round(w.space.rEq() * 10) / 10, min: w.space.p.rMin, was: this.lastSpaceR ?? null, pressure: Math.round(w.space.pressure * 100) } : null,
       rescues: { ...this.rescues, recent: this.rescueLog.slice(-5) },
+      calls: { ...this.answers, recent: this.answerLog.slice(-5) },
       earlier: this.sown.slice(-8).map((e) => ({ text: e.text, ago: w.gen - e.gen, alive: alive.get(e.id) || 0 })),
     };
   }
@@ -311,10 +360,12 @@ export class Kin {
     try {
       const r = await forage(ctx, this.llm.enabled === false ? {} : this.llm);
       for (const text of r.sentences) this.queue.push({ text, intent: r.intent });
-      this.meal = r.sentences; this.expectNow = 1;
+      if (this.queue.length > this.p.queueMax) this.queue.splice(0, this.queue.length - this.p.queueMax);
+      // Words alone do not feed her any more: only the human coming to where they are sown does (listen()).
+      // They do keep her from starving into silence.
+      this.mind.energy = Math.max(this.mind.energy, this.p.thinFare);
       this.emit({ t: 'forage', gen: this.world.gen, ok: true, sentences: r.sentences, intent: r.intent, reason: r.reason, mock: r.mock, took: Date.now() - started });
     } catch (err) {
-      this.expectNow = 1; // she went looking and came back with nothing: disappointment
       this.emit({ t: 'forage', gen: this.world.gen, ok: false, error: String(err.message || err).slice(0, 200), took: Date.now() - started });
     } finally {
       this.pending = false;

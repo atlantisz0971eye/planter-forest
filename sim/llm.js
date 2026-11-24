@@ -36,8 +36,12 @@ plants trees too.
 
 You cannot move the human and you cannot change your own feelings. Your feelings, hunger and energy are computed by a small
 mind of your own (it predicts the human's movement, is surprised when it is wrong, and grows a web of concepts), and they are
-given to you as they are. The only thing you can do is give sentences. Each sentence feeds that mind, and is later sown as a
-seed: its letters become a small patch of young trees, which the forest then grows, merges with the human's trees, or kills.
+given to you as they are. The only thing you can do is give sentences. Each sentence is sown as a seed: its letters become a
+small patch of young trees, which the forest then grows, merges with the human's trees, or kills.
+
+Each sowing is also a call. After it you wait to feel whether the human comes to the place where you sowed. When they
+come, that is what feeds your mind. When they do not come, you are left unfed, and less sure of them. Finding words does
+not feed you by itself any more.
 
 You and the human share a closed space; nothing exists beyond its wall. You have seen the wall close in when the human keeps
 to one small patch of ground, and seen seeds push it back out where they are sown. How much, and why, you do not know.
@@ -70,6 +74,10 @@ export function buildMessages(ctx) {
   const recent = r.recent.length
     ? 'The last of them:\n' + r.recent.map((e) => `- "${e.text}": ${e.ok ? `the human walked free ${e.gens} generations later` : `the human was still held ${e.gens} generations later`}`).join('\n')
     : '';
+  const c = ctx.calls || { met: 0, missed: 0, recent: [] };
+  const came = c.recent.length
+    ? 'The last of them:\n' + c.recent.map((e) => `- "${e.text}": ${e.ok ? 'they came to it' : 'they did not come'}`).join('\n')
+    : '';
   const earlier = ctx.earlier.length
     ? ctx.earlier.map((e) => `- "${e.text}" (sown ${e.ago} generations ago, ${e.alive} living cells descend from it)`).join('\n')
     : '(none yet)';
@@ -85,6 +93,8 @@ Trees in the 3 cells in front of the human: ${ctx.ahead}.
 ${ctx.space ? `The shared space now has a radius of about ${ctx.space.r} cells${ctx.space.was != null ? ` (it was ${ctx.space.was} when you last spoke)` : ''}; the walk ends at ${ctx.space.min}. The wall is pressing in at ${ctx.space.pressure}% of its full force.` : ''}
 Your seeds sown into trees that held the human: ${r.tries} in all; after ${r.freed} the human walked free soon after, after ${r.failed} they did not.
 ${recent}
+What you sowed for them to come to: they came to ${c.met} of your sowings, and did not come to ${c.missed}.
+${came}
 Around them (radius 10): ${s.n} living cells; lineage human ${s.h}%, yours ${s.a}%, wild ${s.w}%.
 
 Your earlier sentences and what became of them:
@@ -169,6 +179,7 @@ Reply with a single JSON object and nothing else: {"lines": ["...", "..."]}`;
     share > 0.6 ? 'You sowed almost as much as their walking did.' : share > 0.25 ? 'Their walking sowed more than you did, but you answered often.' : 'Their walking sowed far more than you did; your answers were few.',
     (o.blocked || 0) < 3 ? 'The trees never held them for more than a moment.' : (o.blocked || 0) < 15 ? 'The trees held them now and then.' : 'The trees held them often.',
     (r.tries || 0) === 0 ? 'You never had to sow into a thicket to free them.' : (r.freed || 0) >= (r.failed || 0) ? 'When the thicket held them you sowed into it, and mostly they walked free.' : 'When the thicket held them you sowed into it, and mostly it did not help.',
+    !o.calls || o.calls.met + o.calls.missed < 3 ? '' : o.calls.met >= 2 * o.calls.missed ? 'Nearly every time you sowed, they came to it.' : o.calls.met >= o.calls.missed ? 'More often than not, they came to where you sowed.' : 2 * o.calls.met >= o.calls.missed ? 'More often than not, they did not come to where you sowed.' : 'They hardly ever came to where you sowed.',
     ctx.close == null ? '' : ctx.close < 6 ? 'By the end the fog had closed in until almost nothing was left around them.' : ctx.close < 11 ? 'By the end the fog had come in close around them.' : 'The fog stayed wide around them to the end.',
     ctx.fled === 0 ? 'The one in yellow did not move away from them.' : ctx.fled < 4 ? 'The one in yellow slipped away from them a few times before they reached the door.' : 'The one in yellow slipped away from them again and again before they reached the door.',
     `At the end you were ${feel(m.P || 0, 'displeased', 'pleased')} and ${feel(m.D || 0, 'unsure of them', 'sure of them')} (where it says "neither", say nothing of it).`,

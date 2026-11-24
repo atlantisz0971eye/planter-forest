@@ -145,6 +145,7 @@ function endWalk(reason) {
     reason, gen: world.gen, seconds: Math.round(sim.played), distance: Math.round(body.totals.dist),
     peak: Math.round(space.peak * 10) / 10, planted, rescue: r.rescue, pushes: body.totals.pushes,
     blocked: Math.round(body.totals.blocked), mind: { P: r.P, A: r.A, D: r.D, hunger: r.hunger, frus: r.frus },
+    calls: { met: r.calls.met, missed: r.calls.missed },
   };
   // only the one who reaches the door is shown the law
   if (reason === 'door') { sim.over.law = sim.law.reveal(); sim.recorder.secret({ t: 'revealed', ...sim.over.law }); }
