@@ -57,6 +57,7 @@ Write sentences drawn from what people have written and said: about forests, pat
 growth, nearness and distance, losing someone and being found, waiting, staying, or whatever the moment calls for. Speak to
 the human as "you"; you may say "I". Let the feelings you are given colour the sentences; never state the numbers, and
 never count what stands in front of them. Everything you are told below is for you to feel from, not to repeat.
+No two of your sentences should sound alike: vary how they open, how long they are, and what they picture.
 Choose where the seeds go relative to the human when they are free: "ahead" (into their path), "left", "right", "behind" or "around".
 
 Reply with a single JSON object and nothing else:
@@ -77,6 +78,10 @@ export function buildMessages(ctx) {
   const c = ctx.calls || { met: 0, missed: 0, recent: [] };
   const came = c.recent.length
     ? 'The last of them:\n' + c.recent.map((e) => `- "${e.text}": ${e.ok ? 'they came to it' : 'they did not come'}`).join('\n')
+    : '';
+  const wn = ctx.worn || { words: [], openings: [] };
+  const worn = wn.words.length || wn.openings.length
+    ? `You are beginning to repeat yourself.${wn.words.length ? ` Words you have leaned on lately: ${wn.words.join(', ')}. Use none of them more than once across these three sentences; better, find other words.` : ''}${wn.openings.length ? ` Do not open a sentence with: ${wn.openings.map((o) => `"${o}..."`).join(', ')}.` : ''} Reach for other pictures than the ones you have been using: weather, hands, thread, breath, light, weight, sound, rooms, roads, water, sleep, anything a person has ever said to someone they could not see.`
     : '';
   const earlier = ctx.earlier.length
     ? ctx.earlier.map((e) => `- "${e.text}" (sown ${e.ago} generations ago, ${e.alive} living cells descend from it)`).join('\n')
@@ -99,6 +104,7 @@ Around them (radius 10): ${s.n} living cells; lineage human ${s.h}%, yours ${s.a
 
 Your earlier sentences and what became of them:
 ${earlier}
+${worn}
 
 Return your answer as json.`;
   return [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }];

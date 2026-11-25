@@ -74,6 +74,7 @@ export class Kin {
     this.queue = []; this.pending = false; this.lastForage = -1e9; this.urge = 0;
     this.expectNow = 0; this.meal = null; this.mode = 'idle'; this.momentN = 0;
     this.calls = []; this.answers = { met: 0, missed: 0 }; this.answerLog = []; this.now = 0; this.lastAt = null;
+    this.said = new Set(); this.eaten = new Set(); // every sentence she has been given, and every one that has fed her
     this.species = new Map(); this.forgotten = new Set(); this.visits = new Map(); this.sown = []; this.state = null;
     this.proj = Array.from({ length: 6 }, () => Array.from({ length: FEATURES + FACT_DIM }, () => this.random() * 2 - 1));
   }
@@ -118,7 +119,7 @@ export class Kin {
       near.n ? near.a / n : 0,
       clamp(w.birthsNear(x, y, 10) / 20, 0, 1),
       Math.exp(-visits / 20),
-      clamp(body.blockedFor(now) / 5, 0, 1),           // how long the human has been held by trees
+      clamp(body.heldFor() / 1.5, 0, 1),               // how much the trees have been stopping the human lately
       clamp(this.ahead(body).length / 8, 0, 1),         // how thick the trees are in the way they face
       w.space ? clamp(w.space.rEq() / 30, 0, 1) : 1,    // how much room there is left
       w.space ? w.space.pressure : 0,                   // how hard the wall is closing in
@@ -138,7 +139,7 @@ export class Kin {
   // now in seconds
   moment(body, now) {
     const m = this.mind, p = this.p; this.momentN++; this.now = now;
-    this.blocked = body.blockedFor(now); this.pushes = body.totals.pushes;
+    this.blocked = body.heldFor(); this.pushes = body.totals.pushes;
     this.near = this.world.around(body.x, body.y, 10).n;
     const held = this.blocked > p.rescueDelay;
     const place_ = { name: `chunk ${Math.floor(body.x / 16)},${Math.floor(body.y / 16)}` };
@@ -208,7 +209,13 @@ export class Kin {
     const settle = (c, ok) => {
       this.calls.splice(this.calls.indexOf(c), 1);
       this.expectNow = 1;
-      if (ok) { this.meal = [...(this.meal || []), c.text]; this.answers.met++; } else this.answers.missed++;
+      if (ok) {
+        // The mind only feeds on what it has not met before. If she has said this very sentence before and been fed
+        // by it, the human coming to it again must still feed her (it used to count as a disappointment).
+        const fresh = this.eaten.has(c.text) ? `${c.text} (${this.answers.met + 1})` : c.text;
+        this.eaten.add(c.text);
+        this.meal = [...(this.meal || []), fresh]; this.answers.met++;
+      } else this.answers.missed++;
       this.answerLog.push({ text: c.text, ok }); if (this.answerLog.length > 12) this.answerLog.shift();
       if (sp) sp.ease(ok); // found, the fog gives way a little; left waiting, it comes in
       this.emit({ t: 'answer', gen, seed: c.id, ok, after: Math.round((now - c.at) * 10) / 10 });
@@ -221,7 +228,8 @@ export class Kin {
 
   judge(body) {
     if (!this.trials.length) return;
-    const gen = this.world.gen, free = body.blockedSince === null && body.speed > body.p.moving;
+    // free: walking, and the trees have stopped stopping them (not merely between two bumps)
+    const gen = this.world.gen, free = body.heldFor() < this.p.rescueDelay * 0.5 && body.speed > body.p.moving;
     if (free) {
       // The human walks again. The kin takes it as its own doing and is fed by a sentence of witness,
       // though the push, or the forest itself, may have done it.
@@ -343,16 +351,36 @@ export class Kin {
       walk: {
         dist: Math.round(walk.dist), stops: walk.stops, hesitations: walk.hesitations,
         blockings: walk.blockings, blocked: Math.round(walk.blocked),
-        now: body.blockedSince !== null ? `trying to walk on, but trees stand in the way (for ${Math.round(this.blocked || 0)} seconds now)`
+        now: (this.blocked || 0) > this.p.rescueDelay ? 'trying to walk on, but the trees keep stopping them'
           : body.speed > body.p.moving ? 'walking' : 'standing still',
       },
       surround: { n: s.n, h: Math.round((100 * s.h) / n), a: Math.round((100 * s.a) / n), w: Math.round((100 * s.w) / n) },
-      held: body.blockedSince !== null, pushes: walk.pushes, ahead: this.ahead(body).length,
+      held: (this.blocked || 0) > this.p.rescueDelay, pushes: walk.pushes, ahead: this.ahead(body).length,
       space: w.space ? { r: Math.round(w.space.rEq() * 10) / 10, min: w.space.p.rMin, was: this.lastSpaceR ?? null, pressure: Math.round(w.space.pressure * 100) } : null,
       rescues: { ...this.rescues, recent: this.rescueLog.slice(-5) },
       calls: { ...this.answers, recent: this.answerLog.slice(-5) },
+      worn: this.worn(),
       earlier: this.sown.slice(-8).map((e) => ({ text: e.text, ago: w.gen - e.gen, alive: alive.get(e.id) || 0 })),
     };
+  }
+
+  // What she has been leaning on: words that keep coming back in her last sentences, and the ways she keeps opening
+  // them. Given to the model so that it can stop. (English only: it splits on spaces.)
+  worn() {
+    const texts = this.sown.slice(-30).map((e) => e.text || '').filter(Boolean);
+    if (this.lang !== 'en' || texts.length < 6) return { words: [], openings: [] };
+    const stop = new Set(('the a an and or but of to in on at for with from into through over under you your yours i me my mine is are am was were be been ' +
+      'it its that this these those where when while as so not no still even let lets keep keeps have has had will would can could than then there here ' +
+      'them they their what which who how now just only every each some more most very too also yet').split(' '));
+    const words = new Map(), openings = new Map();
+    for (const t of texts) {
+      const ws = t.toLowerCase().match(/[a-z']+/g) || [];
+      for (const w of new Set(ws.filter((x) => x.length > 3 && !stop.has(x)))) words.set(w, (words.get(w) || 0) + 1);
+      const o = ws.slice(0, 3).join(' '); openings.set(o, (openings.get(o) || 0) + 1);
+    }
+    const often = Math.max(3, Math.ceil(texts.length * 0.15));
+    const top = (m, min, n) => [...m].filter(([, c]) => c >= min).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+    return { words: top(words, often, 10), openings: top(openings, 2, 6) };
   }
 
   async forage(body, ms) {
@@ -362,7 +390,8 @@ export class Kin {
     if (ctx.space) this.lastSpaceR = ctx.space.r;
     try {
       const r = await forage(ctx, this.llm.enabled === false ? {} : this.llm);
-      for (const text of r.sentences) this.queue.push({ text, intent: r.intent });
+      // a sentence she has already said is not said again
+      for (const text of r.sentences) if (!this.said.has(text)) { this.said.add(text); this.queue.push({ text, intent: r.intent }); }
       if (this.queue.length > this.p.queueMax) this.queue.splice(0, this.queue.length - this.p.queueMax);
       // Words alone do not feed her any more: only the human coming to where they are sown does (listen()).
       // They do keep her from starving into silence.

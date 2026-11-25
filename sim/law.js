@@ -127,7 +127,7 @@ export class Law {
   // ctx: { gen, now, body, space, kin }
   observe(ctx) {
     const { body, space, kin, now } = ctx, w = this.win;
-    w.ticks++; w.pressure += space.pressure || 0; w.blocked += body.blockedSince !== null ? 1 : 0; w.near += kin.near || 0;
+    w.ticks++; w.pressure += space.pressure || 0; w.blocked += body.heldFor() > 0.35 ? 1 : 0; w.near += kin.near || 0;
     this.watchMovement(body, now);
     const events = [];
     if (!this.mark) this.mark = this.snapshot(ctx);

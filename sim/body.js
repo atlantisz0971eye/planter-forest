@@ -14,9 +14,17 @@ export const BODY_PARAMS = {
   moving: 0.4,        // cells per second: above this the body is walking
   stepCells: 4,       // a small seed every this many cells walked: the more you walk, the more trees
   pushEvery: 1.5,     // seconds of pushing against trees before the push plants a seed into them
-  pushFade: 0.5,      // seconds of that pushing forgotten per second of walking free. (It used to be forgotten all at
+  pushFade: 0.05,     // seconds of that pushing forgotten per second of walking free. (It used to be forgotten all at
                       // once, so only one unbroken push of 1.5 s counted: in thirteen first-person walks, that
                       // happened once. Walking in 3D slides off a trunk long before then.)
+  // Being held, in first person, is not one long press against a trunk: it is running into trees again and again.
+  // (Four recorded walks, 2026-11-25: sixteen to thirty-two bumps each, none longer than 0.9 s, and so not one
+  // rescue.) So the time spent stopped by trees is kept, and fades slowly: a few bumps in a few seconds add up.
+  // (These two fades were chosen by feeding the poses of five recorded walks back through this file: they make a
+  // walker who bumps into a tree every eight seconds or so held four to six times in a walk, and pushing a seed
+  // into the trees once or twice. At 0.2 and 0.15 the same walks gave one hold and no push.)
+  holdFade: 0.1,      // seconds of it forgotten per second not stopped
+  holdMax: 1.5,       // it never counts for more than this
   turnDeg: 100,       // a change of direction this sharp within `turnWindow` seconds is a hesitation
   turnWindow: 1.2,
   hesitateGap: 12,    // seconds between unstable seeds
@@ -29,12 +37,15 @@ export class Body {
     this.stillSince = null; this.dist = 0; this.side = 1; this.stage = 0; this.lastHesitate = -1e9; this.n = 0;
     this.headings = []; // [t, motion heading] while moving
     this.blockedSince = null; this.wallSince = null; this.lastT = null; this.pushAcc = 0; this.episodePushes = 0;
+    this.hold = 0; // seconds stopped by trees lately (see holdFade)
     this.totals = { dist: 0, stops: 0, hesitations: 0, blocked: 0, blockings: 0, pushes: 0, frees: 0, pushFrees: 0 };
     this.since = { dist: 0, stops: 0, hesitations: 0, blocked: 0, blockings: 0, pushes: 0 }; // since the kin last foraged
   }
 
   dwell(t) { return this.stillSince === null ? 0 : t - this.stillSince; }
   blockedFor(t) { return this.blockedSince === null ? 0 : t - this.blockedSince; }
+  // How much the trees have been stopping them lately, in seconds (bumps add up; walking free it fades).
+  heldFor() { return this.hold; }
 
   // t in seconds; blocked: the human is trying to walk but trees stand in every direction they push;
   // wall: they are pushing against the wall of the space. Both plant push seeds; only trees hold the human
@@ -47,8 +58,10 @@ export class Body {
       if (wall) {
         if (this.blockedSince !== null) { this.totals.frees++; if (this.episodePushes > 0) this.totals.pushFrees++; this.blockedSince = null; }
         this.wallSince ??= t;
+        this.hold = Math.max(0, this.hold - dt0 * p.holdFade);
       } else {
         this.wallSince = null;
+        this.hold = Math.min(p.holdMax, this.hold + dt0);
         if (this.blockedSince === null) { this.blockedSince = t; this.totals.blockings++; this.since.blockings++; this.episodePushes = 0; }
         this.totals.blocked += dt0; this.since.blocked += dt0;
       }
@@ -72,6 +85,7 @@ export class Body {
     }
     if (this.blockedSince !== null) { this.totals.frees++; if (this.episodePushes > 0) this.totals.pushFrees++; } // walking again
     this.blockedSince = null; this.wallSince = null; this.pushAcc = Math.max(0, this.pushAcc - dt0 * p.pushFade);
+    this.hold = Math.max(0, this.hold - dt0 * p.holdFade);
     const step = Math.hypot(x - this.x, y - this.y);
     this.x = x; this.y = y; this.h = h;
     this.poses.push([t, x, y]); while (this.poses.length && this.poses[0][0] < t - 0.6) this.poses.shift();
