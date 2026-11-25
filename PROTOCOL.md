@@ -54,6 +54,7 @@
 | `player` | `x, y, h, blocked, wall` | 玩家位置和是否被挡住，转发给 viewer（以及回放） |
 | `config` | `config` | 设置被修改了 |
 | `answer` | `gen, seed, ok, after` | AI 的每次播种（解救除外）是一次“呼唤”：玩家在 20 秒内走到离那片树中心 3.5 格以内，`ok: true`，那句话这时才喂给心智；否则 `ok: false`，是一次落空。`seed` 是那颗种子的 id，`after` 是过了几秒。`mind.calls` 是累计的 `{met, missed, pending}`，`over.calls` 是整局的 `{met, missed}` |
+| `llm` | `provider, name, kind, baseUrl, model, hasKey, keyless, wanted, on, providers, test?, models?, listError?` | 只发给发来 `llm` 的那个 player，不广播、不录制。当前用哪个语言模型：`provider` 是 `providers` 里某一项的 `id`（`providers` 是 `[{id, name, keyless}]`，见 `sim/llm.js` 的 `PROVIDERS`）；`kind` 是 `openai`（chat completions 格式）或 `anthropic`（Claude 原生）；`hasKey` 只说有没有密钥，**密钥本身永远不会发回来**；`on` 是现在是否真的在用模型（有密钥或不需要密钥、有模型名、没被关掉）。请求里带 `test: true` 时稍后再来一条带 `test: {ok, ms, error?}`；带 `list: true` 时再来一条带 `models: [名字…]`（失败时带 `listError`） |
 | `end` | | 回放结束 |
 
 建议把心智接到环境上（这只是起点，可以改）：P → 光的冷暖和色调、开花；A → 风、粒子、雾的流动（服务器已经让演化速度随 A 变快）；D → 可以影响 AI 树离玩家路径的远近感；hunger → 画面的饱和度降低；`rescuing` → 紧张感的后期效果；`space.pressure` → 墙的颜色、雾的浓度、镜头的压低程度。
@@ -64,6 +65,7 @@
 |---|---|---|
 | `pose` | `x, y, h, blocked, wall` | 只有 player 发送。建议 10–20 Hz，**站着不动也要持续发送**：服务器靠它判断停留了多久。`blocked` 为 true 表示玩家正在按方向键想走，但每个方向都被树挡住了。被困时空间照样收缩。`wall` 为 true 表示玩家正顶着空间的墙推（不是被树挡住）：照样会把推墙的种子种在墙边，但不算被困 |
 | `config` | `rule?, tickMs?, block?, lang?, llm?` | 修改设置 |
+| `llm` | `provider?, baseUrl?, model?, apiKey?, on?, test?, list?` | 只有 player 发送：玩家自己的模型和密钥。都可省略，什么都不带就是问现在的状态。`baseUrl` 只对 `custom` 和 `local` 有效，必须是 https（本机和局域网可以是 http）。**密钥只放在服务器内存里**；请求发往的地址一变（换 `provider` 或 `baseUrl`），旧密钥就被忘掉，除非同一条消息里带了新的 `apiKey`。`on: false` 关掉模型（她从固定的句子表里说话）。服务器回一条 `llm` |
 | `reset` | `seed?` | 生成一片新森林（同时开始一份新的录制） |
 | `hold` | `on` | 只有 player 发送。`on: true`：一切等着（不演化、空间不动、`pose` 被忽略），用于开局让玩家先读完引导。`on: false`：放开；如果这一局还没真正开始过（`played < 1` 秒），服务器用同一个种子重开并重发 `snapshot`（森林一样，所有计时归零），否则只清掉“站着不动”的计时。发 `hold` 的连接断开后自动失效 |
 

@@ -5,3 +5,5 @@ recordings/*.jsonl
 # macOS sidecar files from the copy to Windows
 ._*
 .DS_Store
+
+node_modules/

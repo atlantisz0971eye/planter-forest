@@ -390,8 +390,9 @@ export class Kin {
     if (ctx.space) this.lastSpaceR = ctx.space.r;
     try {
       const r = await forage(ctx, this.llm.enabled === false ? {} : this.llm);
-      // a sentence she has already said is not said again
-      for (const text of r.sentences) if (!this.said.has(text)) { this.said.add(text); this.queue.push({ text, intent: r.intent }); }
+      // A sentence she has already said is not said again, unless there is no model and she speaks from the fixed list,
+      // which comes round (listen() still feeds her on a line she has been fed on before).
+      for (const text of r.sentences) if (r.mock || !this.said.has(text)) { this.said.add(text); this.queue.push({ text, intent: r.intent }); }
       if (this.queue.length > this.p.queueMax) this.queue.splice(0, this.queue.length - this.p.queueMax);
       // Words alone do not feed her any more: only the human coming to where they are sown does (listen()).
       // They do keep her from starving into silence.

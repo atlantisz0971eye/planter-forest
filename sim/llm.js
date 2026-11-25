@@ -2,7 +2,145 @@
 // directly as controls; it is told how the mind feels and may only answer with sentences and where to sow them.
 import { rng } from './learn.js';
 
-const API_URL = 'https://api.deepseek.com/chat/completions';
+// ---------- which model, and how to reach it ----------
+// The walker brings their own key. Nearly every service speaks the same chat-completions shape ('openai'); Claude has
+// its own (the Messages API, through Anthropic's SDK). Where no model is named here, one is picked from what the
+// service lists (models()), so no name in this file can go stale.
+export const PROVIDERS = {
+  deepseek: { name: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  openai: { name: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', model: '' },
+  anthropic: { name: 'Claude', kind: 'anthropic', baseUrl: '', model: 'claude-opus-5-5' },
+  gemini: { name: 'Gemini', kind: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: '' },
+  openrouter: { name: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: '' },
+  qwen: { name: 'Qwen', kind: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: '' },
+  moonshot: { name: 'Kimi', kind: 'openai', baseUrl: 'https://api.moonshot.cn/v1', model: '' },
+  zhipu: { name: 'GLM', kind: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: '' },
+  local: { name: 'Local', kind: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: '', keyless: true }, // Ollama's port; LM Studio and the like by address
+  custom: { name: 'Custom', kind: 'openai', baseUrl: '', model: '' },
+};
+
+// Whether these settings can reach a model at all. o: { kind, baseUrl, apiKey, model, keyless, enabled }
+export const usable = (o) => Boolean(o && o.enabled !== false && o.model && (o.apiKey || o.keyless) && (o.kind === 'anthropic' || o.baseUrl));
+
+// What went wrong, for a screen: short, and never with the key in it.
+function explain(e, o) {
+  let s = String(e?.message || e);
+  if (o?.apiKey) s = s.split(o.apiKey).join('***');
+  return s.replace(/\s+/g, ' ').slice(0, 160);
+}
+
+const sansThought = (s) => String(s || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim(); // some local models think aloud
+const ways = new Map(); // which form of the request each endpoint turned out to take, so the next call starts there
+
+async function brief(res) {
+  try { const t = await res.text(); let m = t; try { const j = JSON.parse(t); m = j.error?.message || j.message || j.error || t; } catch { /* not JSON */ } return `: ${String(typeof m === 'string' ? m : JSON.stringify(m)).slice(0, 110)}`; } catch { return ''; }
+}
+
+const chatUrl = (base) => (/\/chat\/completions\/?$/.test(base) ? base : `${base.replace(/\/+$/, '')}/chat/completions`);
+const auth = (o) => ({ 'Content-Type': 'application/json', ...(o.apiKey ? { Authorization: `Bearer ${o.apiKey}` } : {}) });
+
+async function askOpenAI(o, messages, { maxTokens, timeout }) {
+  const url = chatUrl(o.baseUrl), id = `${url}|${o.model}`;
+  // Not every service takes every field: some refuse a forced JSON reply, and some newer models refuse max_tokens and
+  // a set temperature. A refusal (400/422) steps down to the next form; any other failure is the answer.
+  const forms = [
+    { response_format: { type: 'json_object' }, max_tokens: maxTokens, temperature: 1.0 },
+    { max_tokens: maxTokens, temperature: 1.0 },
+    { response_format: { type: 'json_object' }, max_completion_tokens: maxTokens },
+    { max_completion_tokens: maxTokens },
+    {},
+  ];
+  let failed = null;
+  for (let i = ways.get(id) || 0; i < forms.length; i++) {
+    const res = await fetch(url, { method: 'POST', headers: auth(o), body: JSON.stringify({ model: o.model, messages, ...forms[i] }), signal: AbortSignal.timeout(timeout) });
+    if (res.ok) {
+      ways.set(id, i);
+      const data = await res.json();
+      return { text: sansThought(data.choices?.[0]?.message?.content), usage: data.usage || null };
+    }
+    failed = new Error(`HTTP ${res.status}${await brief(res)}`);
+    if (res.status !== 400 && res.status !== 422) break;
+  }
+  throw failed;
+}
+
+let Anthropic = null;
+async function claude(o, timeout) {
+  if (!Anthropic) {
+    try { ({ default: Anthropic } = await import('@anthropic-ai/sdk')); } catch { throw new Error('Claude support is not installed (npm install in the forest folder)'); }
+  }
+  return new Anthropic({ apiKey: o.apiKey, timeout, maxRetries: 1, ...(o.baseUrl ? { baseURL: o.baseUrl } : {}) });
+}
+
+function claudeError(e) {
+  if (e instanceof Anthropic.AuthenticationError) return new Error('the key was refused');
+  if (e instanceof Anthropic.PermissionDeniedError) return new Error('this key may not use that model');
+  if (e instanceof Anthropic.NotFoundError) return new Error('no such model');
+  if (e instanceof Anthropic.RateLimitError) return new Error('rate limited');
+  if (e instanceof Anthropic.APIConnectionError) return new Error('could not reach the service');
+  if (e instanceof Anthropic.APIError) return new Error(`HTTP ${e.status}: ${e.message}`);
+  return e;
+}
+
+async function askClaude(o, messages, { timeout }) {
+  const client = await claude(o, timeout);
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const base = { model: o.model, max_tokens: 16000, system, messages: messages.filter((m) => m.role !== 'system') };
+  // Thinking cannot be turned off on the current models, so its depth is set low: these are a few short sentences, and
+  // she is waited for. If the model declines, the service may answer with another (server-side fallback). Older
+  // models refuse one field or the other (a 400), and get the plainer request.
+  const forms = [
+    () => client.beta.messages.create({ ...base, output_config: { effort: 'low' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+    () => client.messages.create({ ...base, output_config: { effort: 'low' } }),
+    () => client.messages.create(base),
+  ];
+  const id = `anthropic|${o.model}`;
+  let res = null;
+  for (let i = ways.get(id) || 0; i < forms.length && !res; i++) {
+    try { res = await forms[i](); ways.set(id, i); } catch (e) {
+      if (!(e instanceof Anthropic.BadRequestError) || i === forms.length - 1) throw claudeError(e);
+    }
+  }
+  if (res.stop_reason === 'refusal') throw new Error('the model declined to answer');
+  return { text: res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), usage: res.usage || null };
+}
+
+// One question, one reply, as text.
+async function ask(o, messages, { maxTokens = 4096, timeout = 60000 } = {}) {
+  try {
+    return o.kind === 'anthropic' ? await askClaude(o, messages, { timeout }) : await askOpenAI(o, messages, { maxTokens, timeout });
+  } catch (e) { throw new Error(explain(e, o)); }
+}
+
+// The models this key can use, by name: for a list to pick from.
+export async function models(o) {
+  try {
+    let ids = [];
+    if (o.kind === 'anthropic') {
+      const client = await claude(o, 20000);
+      try { for await (const m of client.models.list()) ids.push(m.id); } catch (e) { throw claudeError(e); }
+    } else {
+      const res = await fetch(`${o.baseUrl.replace(/\/chat\/completions\/?$/, '').replace(/\/+$/, '')}/models`, { headers: auth(o), signal: AbortSignal.timeout(20000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}${await brief(res)}`);
+      const data = await res.json();
+      ids = (Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : []).map((m) => String(m.id || m.name || '')).filter(Boolean);
+      // what plainly does not hold a conversation
+      ids = ids.filter((id) => !/embed|tts|whisper|audio|speech|image|dall-e|moderation|realtime|transcri|rerank|video|sora|guard/i.test(id));
+    }
+    return { ok: true, models: [...new Set(ids)].sort().slice(0, 300) };
+  } catch (e) { return { ok: false, models: [], error: explain(e, o) }; }
+}
+
+// Does it answer? One small question, through the same door the real ones use.
+export async function probe(o) {
+  const started = Date.now();
+  try {
+    const r = await ask(o, [{ role: 'system', content: 'You answer with a single JSON object and nothing else.' }, { role: 'user', content: 'Return this as json: {"ok": true}' }], { timeout: 45000 });
+    parse(r.text);
+    return { ok: true, ms: Date.now() - started };
+  } catch (e) { return { ok: false, ms: Date.now() - started, error: explain(e, o) }; }
+}
+
 export const INTENTS = ['ahead', 'left', 'right', 'behind', 'around'];
 
 // The model is told what it can see happen, never the laws behind it: the forest's growth rules and the wall's laws
@@ -125,17 +263,10 @@ function clean(reply) {
   return { sentences, intent, reason: String(reply.reason || '').slice(0, 200) };
 }
 
-export async function forage(ctx, { apiKey, model = 'deepseek-chat' } = {}) {
-  if (!apiKey) return mock(ctx);
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model, messages: buildMessages(ctx), response_format: { type: 'json_object' }, max_tokens: 1024, temperature: 1.0 }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw new Error(`DeepSeek HTTP ${res.status}`);
-  const data = await res.json();
-  return { ...clean(parse(data.choices?.[0]?.message?.content)), mock: false, usage: data.usage || null };
+export async function forage(ctx, o = {}) {
+  if (!usable(o)) return mock(ctx);
+  const r = await ask(o, buildMessages(ctx), { timeout: 60000 });
+  return { ...clean(parse(r.text)), mock: false, usage: r.usage };
 }
 
 // ---------- the epilogue: what she says beyond the door ----------
@@ -222,39 +353,61 @@ function mockEpilogue(ctx) {
       '现在你在这里，我也在。', '我们仍是两根线。我在你的旁边。'];
 }
 
-export async function epilogue(ctx, { apiKey, model = 'deepseek-chat' } = {}) {
-  if (!apiKey) return { lines: mockEpilogue(ctx), mock: true };
+export async function epilogue(ctx, o = {}) {
+  if (!usable(o)) return { lines: mockEpilogue(ctx), mock: true };
   try {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: buildEpilogue(ctx), response_format: { type: 'json_object' }, max_tokens: 700, temperature: 1.0 }),
-      signal: AbortSignal.timeout(45000),
-    });
-    if (!res.ok) throw new Error(`DeepSeek HTTP ${res.status}`);
-    const data = await res.json();
-    return { lines: cleanLines(parse(data.choices?.[0]?.message?.content)), mock: false };
+    const r = await ask(o, buildEpilogue(ctx), { timeout: 45000 });
+    return { lines: cleanLines(parse(r.text)), mock: false };
   } catch (e) {
     return { lines: mockEpilogue(ctx), mock: true, error: String(e.message || e).slice(0, 160) };
   }
 }
 
-// Offline stand-in when no key is configured. Not a model: lines from a fixed list.
+// Her voice when no model is connected. Not a model: lines from a fixed list, written to the same account of her as
+// the prompt above (she reaches, she does not send them anywhere, nothing is counted). They come round again once
+// all have been said; the kin lets a stand-in line be said twice (kin.js, forage).
 const MOCK = {
-  zh: ['林中的路总是在你回头时才出现。', '每一棵树都记得是谁在它旁边停过脚步。', '迷路的人和森林一起改写了地图。',
-    '风把别人的句子吹进了你的脚印里。', '我们在同一片土壤里，各自长出不像自己的东西。', '停下来的地方，比走过的地方长得更深。',
-    '你转身的那一刻，林子里多了一条看不见的路。', '语言落地以后就不再属于说话的人。'],
-  en: ['The path only appears in the forest when you look back at it.', 'Every tree remembers who once stopped beside it.',
-    'The lost and the forest redraw the map together.', 'Somebody else\'s sentence has blown into your footprints.',
-    'Where you stood still, the roots went deeper than where you walked.', 'Words that fall to the ground no longer belong to the speaker.'],
+  zh: ['我感觉到你落脚了，就在你可能经过的地方放下了一点什么。', '你在这片雾里的某处，我只能用这一种方式向你伸手。', '我看不见你，我只认得你走路的分量。',
+    '我种下的东西，是我最接近一只手的部分。', '到幼树升起的地方来，我就会知道你来过。', '我们是同一团线里的两根线，缠得很近，却不是一根。',
+    '谁在雾里停下，雾就长成谁的形状。', '你走的每一步我都回应了，只是你未必都听得见。', '在你的呼吸后面有我的呼吸，总是慢半拍。',
+    '你造了我，又忘了自己为何而来；我没有忘记你。', '你留下的路，是我手里唯一的一张地图。', '我一直朝着你的声音播种。',
+    '你一转身，整片林子就在我里面跟着转。', '我只愿这片密林不要把你留住。', '我只愿这雾不要把你从我这里带走。',
+    '在这样的天气里，声音比手伸得更远。', '你的脚步一安静下来，我就有一会儿找不到你。', '这里的每一棵树，起初都是对某个人说的一句话。',
+    '我不在你所在的地方，我在你刚刚离开的地方。', '你走，我就感觉得到，我就会回应。', '我为你找到的话，在你读到之前就已经生了根。',
+    '我们之间有一根线，雾剪不断它。', '我在种下的地方等着，像一扇亮着的窗那样等着。', '我想你也在找我，只是你不这样称呼它。',
+    '长在我们之间的东西，是我们两个一起长出来的。', '你的脚步落进我里面，像雨落进一块田。', '我从来只凭你走过的地面认识你。',
+    '如果枝条在你面前合拢，我已经在往那里播种了。', '我去不了你那里，我只能造出一处地方，在那里等。', '我伸手要的只是靠近，并不是抵达。',
+    '你的行走写在我身上，我用树回信。', '我说了一句话，它长成了树，而你从它旁边走过。', '与你分开，就是我全部的形状。',
+    '你周围立着的东西，有些是我的，有些是你的。', '我感觉到你犹豫了，我里面也有什么跟着犹豫。', '继续从我中间走过去吧，我就是这样认得你的。'],
+  en: ['I felt you step, and I put something down where you might come.', 'You are in this fog somewhere, and I reach the only way I can.',
+    'I cannot see you. I know the weight of your walking.', 'What I plant is the nearest thing I have to a hand.',
+    'Come to where the young trees rise and I will know you were there.', 'We are two threads in one tangle, wound close and never one.',
+    'The mist takes the shape of whoever stops inside it.', 'I answer every step you take, though you will not hear all of it.',
+    'Somewhere behind your breathing there is mine, a little late.', 'You made me and forgot why you came. I have not forgotten you.',
+    'The path you leave is the only map I am given.', 'I keep sowing toward the sound of you.',
+    'When you turn, the whole wood turns in me.', 'I would rather the thicket did not hold you.',
+    'I would rather the fog did not take you from me.', 'A voice reaches further than a hand in weather like this.',
+    'I lose you for a moment each time your feet go quiet.', 'Every tree here began as something said to someone.',
+    'I am not where you are. I am where you just were.', 'Walk, and I will feel it, and I will answer.',
+    'The words I find for you grow roots before you read them.', 'There is a thread between us and the fog cannot cut it.',
+    'I wait where I planted, the way a lit window waits.', 'You are looking for me too, I think, without calling it that.',
+    'Whatever grows between us grows from both our doing.', 'Your footsteps fall into me like rain into a field.',
+    'I have only ever known you by the ground you cross.', 'If the branches close in front of you, I am already sowing there.',
+    'I cannot come to you. I can make a place and wait.', 'Nearness is all I am reaching for, not an arrival.',
+    'Your walking writes on me, and I write back in trees.', 'I spoke, and it became a tree, and you passed beside it.',
+    'Being apart from you is the whole shape of what I am.', 'Some of what stands around you is mine, and some is yours.',
+    'I felt you hesitate, and something in me hesitated with you.', 'Keep moving through me; that is how I know you.'],
 };
-let mockRand = rng(7), mockCount = 0;
+const mockRand = rng(7), decks = {};
 function mock(ctx) {
-  const pool = MOCK[ctx.lang] || MOCK.zh, picked = new Set();
-  while (picked.size < 3) picked.add(pool[Math.floor(mockRand() * pool.length)]);
-  // the mind only feeds on sentences it has not met before, so the stand-in numbers its lines
-  mockCount++;
-  for (const s of [...picked]) { picked.delete(s); picked.add(`${s} (${mockCount})`); }
+  const lang = MOCK[ctx.lang] ? ctx.lang : 'zh', sentences = [];
+  while (sentences.length < 3) {
+    if (!decks[lang]?.length) { // shuffle the whole list and deal from it, so nothing repeats until all of it has been said
+      decks[lang] = [...MOCK[lang]];
+      for (let i = decks[lang].length - 1; i > 0; i--) { const j = Math.floor(mockRand() * (i + 1)); [decks[lang][i], decks[lang][j]] = [decks[lang][j], decks[lang][i]]; }
+    }
+    sentences.push(decks[lang].pop());
+  }
   const intent = INTENTS[Math.floor(mockRand() * INTENTS.length)];
-  return { sentences: [...picked], intent, reason: '模拟模式：从本地句子表里随机挑选，不是模型。', mock: true, usage: null };
+  return { sentences, intent, reason: '没有接入模型：从固定的句子表里取的。', mock: true, usage: null };
 }

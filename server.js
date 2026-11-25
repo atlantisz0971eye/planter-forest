@@ -16,7 +16,7 @@ import { Body } from './sim/body.js';
 import { Kin } from './sim/kin.js';
 import { Space } from './sim/space.js';
 import { Law } from './sim/law.js';
-import { epilogue } from './sim/llm.js';
+import { epilogue, PROVIDERS, usable, probe, models } from './sim/llm.js';
 import { Recorder, replay } from './recorder.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -43,12 +43,66 @@ const PORT = Number(arg('--port') || process.env.FOREST_PORT || 8791);
 const HOST = process.env.FOREST_HOST || '127.0.0.1';
 // Generations are this many ticks apart (FOREST_LIFE_EVERY=1 restores the 2D pace of one per tick).
 const LIFE_EVERY = Math.max(1, Math.round(Number(process.env.FOREST_LIFE_EVERY) || 2));
-const API_KEY = process.env.DEEPSEEK_API_KEY || '';
-const MODEL = process.env.DEEPSEEK_MODEL === 'deepseek-reasoner' ? 'deepseek-reasoner' : 'deepseek-chat';
+// Where recordings go (--data <folder>; the server's own folder by default), or nowhere at all (--no-record):
+// a game on someone else's machine may be installed where it cannot write, and should not pile files up unasked.
+const DATA = arg('--data') || process.env.FOREST_DATA || ROOT;
+const RECORD = !argv.includes('--no-record');
+// Started by a game (--parent <its process id>): when the game is gone, so is this.
+const PARENT = Number(arg('--parent')) || 0;
+if (PARENT) setInterval(() => { try { process.kill(PARENT, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(0); } }, 2000).unref();
+
+// Which language model she forages from, and with whose key. The key is the walker's own: it comes from the
+// environment (.env, for whoever runs the server by hand) or from the player's client in an 'llm' message, is kept
+// in memory only, and is never sent to any client, printed or recorded.
+const llm = { provider: 'deepseek', kind: 'openai', baseUrl: '', model: '', apiKey: '', keyless: false, enabled: false };
+let llmWanted = true; // a usable model is used unless someone turned it off
+function chooseProvider(id) {
+  const p = PROVIDERS[id];
+  Object.assign(llm, { provider: id, kind: p.kind, baseUrl: p.baseUrl, model: p.model, keyless: Boolean(p.keyless) });
+}
+// An address a key may be sent to: https anywhere, plain http only to this machine or the local network.
+function cleanUrl(text) {
+  let u; try { u = new URL(String(text).trim()); } catch { return ''; }
+  const near = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(u.host);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && near)) return '';
+  return (u.origin + u.pathname).replace(/\/+$/, '');
+}
+{
+  const e = process.env, legacy = e.DEEPSEEK_API_KEY || '';
+  chooseProvider(e.FOREST_LLM_PROVIDER in PROVIDERS ? e.FOREST_LLM_PROVIDER : 'deepseek');
+  if (e.FOREST_LLM_URL && cleanUrl(e.FOREST_LLM_URL)) llm.baseUrl = cleanUrl(e.FOREST_LLM_URL);
+  if (e.FOREST_LLM_MODEL) llm.model = e.FOREST_LLM_MODEL;
+  else if (llm.provider === 'deepseek' && e.DEEPSEEK_MODEL === 'deepseek-reasoner') llm.model = 'deepseek-reasoner';
+  llm.apiKey = e.FOREST_LLM_KEY || (llm.provider === 'deepseek' ? legacy : '');
+}
+llm.enabled = usable({ ...llm, enabled: true });
 
 // block: trees stand in the way. The human cannot walk through a live cell, so the kin's seeds can close the path.
 // rule 'secret': the forest and the wall follow the secret law (sim/law.js), which nobody in the game is told about
-const config = { rule: 'secret', tickMs: 500, block: true, lang: 'zh', llm: Boolean(API_KEY) };
+const config = { rule: 'secret', tickMs: 500, block: true, lang: 'zh', llm: llm.enabled };
+
+// What a player's client is told about the model in use: everything but the key.
+function llmState(extra = {}) {
+  return {
+    t: 'llm', provider: llm.provider, name: PROVIDERS[llm.provider].name, kind: llm.kind, baseUrl: llm.baseUrl, model: llm.model,
+    hasKey: Boolean(llm.apiKey), keyless: llm.keyless, wanted: llmWanted, on: config.llm,
+    providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.name, keyless: Boolean(p.keyless) })), ...extra,
+  };
+}
+function setLlm(m) {
+  const before = `${llm.kind}|${llm.baseUrl}`;
+  if (typeof m.provider === 'string' && m.provider in PROVIDERS && m.provider !== llm.provider) chooseProvider(m.provider);
+  if (typeof m.baseUrl === 'string' && (llm.provider === 'custom' || llm.provider === 'local')) llm.baseUrl = cleanUrl(m.baseUrl) || (llm.provider === 'local' ? PROVIDERS.local.baseUrl : '');
+  if (typeof m.model === 'string') llm.model = m.model.trim().slice(0, 120);
+  // A key goes only to the place it was given for: change where requests are sent, and the key is forgotten unless
+  // a key comes with the change.
+  if (`${llm.kind}|${llm.baseUrl}` !== before) llm.apiKey = '';
+  if (typeof m.apiKey === 'string') llm.apiKey = m.apiKey.trim().slice(0, 400);
+  if (typeof m.on === 'boolean') llmWanted = m.on;
+  const was = config.llm;
+  config.llm = llmWanted && usable({ ...llm, enabled: true }); llm.enabled = config.llm;
+  if (was !== config.llm) broadcast({ t: 'config', config });
+}
 const clients = new Set(); // { conn, role }
 let sim = null;
 
@@ -68,10 +122,10 @@ function newSim(seed) {
   const law = new Law({ seed }); world.law = law;
   world.ensureChunks(space.cx, space.cy); world.prune(); world.flush();
   const body = new Body(seed);
-  const kin = new Kin(world, { seed, lang: config.lang, llm: { apiKey: API_KEY, model: MODEL, enabled: config.llm }, emit: (m) => broadcast(m) });
+  const kin = new Kin(world, { seed, lang: config.lang, llm, emit: (m) => broadcast(m) });
   const s = { seed, world, body, kin, space: world.space, law, over: null, lastTick: null, played: 0, doorShown: false };
-  s.recorder = new Recorder(path.join(ROOT, 'recordings'), () => [
-    { t: 'meta', protocol: PROTOCOL, seed, model: config.llm ? MODEL : 'mock', started: new Date().toISOString() },
+  s.recorder = new Recorder(RECORD ? path.join(DATA, 'recordings') : null, () => [
+    { t: 'meta', protocol: PROTOCOL, seed, model: config.llm ? llm.model : 'mock', started: new Date().toISOString() },
     snapshot(s),
   ]);
   sim = s;
@@ -80,7 +134,7 @@ function newSim(seed) {
 
 function snapshot(s = sim) {
   return {
-    t: 'snapshot', protocol: PROTOCOL, mode: 'live', seed: s.seed, gen: s.world.gen, config, hasKey: Boolean(API_KEY),
+    t: 'snapshot', protocol: PROTOCOL, mode: 'live', seed: s.seed, gen: s.world.gen, config, hasKey: Boolean(llm.apiKey) || llm.keyless,
     rules: Object.fromEntries(Object.entries(RULES).map(([k, r]) => [k, r.label])),
     player: { x: s.body.x, y: s.body.y, h: s.body.h }, space: s.space.wire(), over: s.over, door: s.law.wireDoor(),
     cells: s.world.snapshotCells(), seeds: [...s.world.seeds.values()], species: [...s.kin.species.values()], mind: s.kin.report(),
@@ -159,7 +213,7 @@ function endWalk(reason) {
 async function farewell(s) {
   const said = [...s.world.seeds.values()].filter((d) => d.who === 'ai' && d.text).slice(-6).map((d) => d.text);
   const ctx = { lang: config.lang, over: s.over, said, fled: s.over.law?.impJumps ?? 0, close: s.space.rEq() };
-  const r = await epilogue(ctx, config.llm ? { apiKey: API_KEY, model: MODEL } : {});
+  const r = await epilogue(ctx, config.llm ? llm : {});
   if (r.error) console.error('epilogue failed, used the stand-in:', r.error);
   s.over.epilogue = r.lines;
   if (sim === s) broadcast({ t: 'epilogue', lines: r.lines, mock: r.mock });
@@ -202,8 +256,16 @@ function onMessage(client, text) {
     if (Number.isFinite(m.tickMs)) config.tickMs = clamp(Math.round(m.tickMs), 100, 3000);
     if (typeof m.block === 'boolean') config.block = m.block;
     if (m.lang === 'zh' || m.lang === 'en') { config.lang = m.lang; sim.kin.lang = m.lang; }
-    if (typeof m.llm === 'boolean') { config.llm = m.llm && Boolean(API_KEY); sim.kin.llm.enabled = config.llm; }
+    if (typeof m.llm === 'boolean') { llmWanted = m.llm; config.llm = llmWanted && usable({ ...llm, enabled: true }); llm.enabled = config.llm; }
     broadcast({ t: 'config', config });
+  } else if (m.t === 'llm' && client.role === 'player') {
+    // The player's own model and key (PROTOCOL.md). Answered to that client alone, never broadcast, never recorded.
+    setLlm(m);
+    const send = (extra) => { try { client.conn.send(JSON.stringify(llmState(extra))); } catch { /* gone */ } };
+    const now = { ...llm, enabled: true }; // as asked: an answer that comes back later is about these settings
+    if (m.test === true) probe(now).then((test) => send({ test }));
+    else if (m.list === true) models(now).then((r) => send({ models: r.models, ...(r.ok ? {} : { listError: r.error }) }));
+    else send();
   } else if (m.t === 'reset') {
     newSim(Number.isInteger(m.seed) ? m.seed >>> 0 : (Math.random() * 2 ** 32) >>> 0);
     const snap = JSON.stringify(snapshot());
@@ -242,6 +304,6 @@ if (REPLAY && !fs.existsSync(REPLAY)) { console.error(`no such recording: ${REPL
 if (!REPLAY) newSim((Math.random() * 2 ** 32) >>> 0);
 server.listen(PORT, HOST, () => {
   console.log(`forest ${REPLAY ? `replaying ${path.basename(REPLAY)} at ${SPEED}x` : 'live'} on http://localhost:${PORT}`);
-  if (!REPLAY) console.log(API_KEY ? `language model: ${MODEL}` : 'no DEEPSEEK_API_KEY: the kin forages from a local list (mock mode)');
+  if (!REPLAY) console.log(config.llm ? `language model: ${llm.model} (${PROVIDERS[llm.provider].name})` : 'no language model yet: the kin speaks from a fixed list until a key is given');
   tick();
 });

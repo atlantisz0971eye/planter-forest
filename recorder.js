@@ -13,7 +13,7 @@ export class Recorder {
 
   // Opens lazily, so a server that nobody walked in leaves no empty files.
   write(msg) {
-    if (this.done) return; // a finished walk stays finished
+    if (this.done || !this.dir) return; // a finished walk stays finished; with no folder, nothing is kept
     if (!this.stream) {
       fs.mkdirSync(this.dir, { recursive: true });
       this.file = path.join(this.dir, `forest-${stamp()}.jsonl`);
@@ -26,7 +26,7 @@ export class Recorder {
 
   // The secret law's changes go to a file of their own beside the recording (<name>.law.jsonl), never to clients.
   secret(msg) {
-    if (this.done) return;
+    if (this.done || !this.dir) return;
     if (!this.stream) this.write({ t: 'mark' }); // opens the recording, so both files share a name and a clock
     if (!this.secretStream) this.secretStream = fs.createWriteStream(this.file.replace(/\.jsonl$/, '.law.jsonl'), { flags: 'a' });
     this.secretStream.write(JSON.stringify({ ...msg, ms: Date.now() - this.t0 }) + '\n');
