@@ -31,6 +31,9 @@ export const SPACE_PARAMS = {
   edgeMin: 0.2,     // times areaPerCell, for a seed sown at the centre
   edgeMax: 1.5,     // times areaPerCell, for a seed sown at the wall
   edgePow: 2,
+  edgeFrom: 0.85,   // sown beyond this share of the way to the wall counts, for the secret law, as sown "at the wall".
+                    // (It was 0.7. Half of a disc lies beyond 0.7 of its radius, so plain walking about counted as
+                    // working the wall, and the law answered it at almost every judgement of every recorded walk.)
   // The kin and the human finding each other (sim/kin.js, listen()). Until 2026-11-24 nothing ever gave the space
   // back except seeds, and in thirteen recorded walks it only ever shrank: a countdown. Now it also breathes with
   // whether the human comes to what the kin sows.
@@ -94,7 +97,7 @@ export class Space {
     for (const [x, y] of cells) {
       const dx = x + 0.5 - this.cx, dy = y + 0.5 - this.cy, th = Math.atan2(dy, dx), c = Math.round((((th / TAU) % 1) + 1) % 1 * n);
       const R = this.radiusAt(th), dist = Math.hypot(dx, dy), area = areaPerCell * this.mods.area * this.reach(dist, R);
-      if (judged) { this.stat.gained += area; if (dist / Math.max(R, 1) > 0.7) this.stat.edgeGained += area; }
+      if (judged) { this.stat.gained += area; if (dist / Math.max(R, 1) > this.p.edgeFrom) this.stat.edgeGained += area; }
       for (let j = -k; j <= k; j++) {
         const i = (((c + j) % n) + n) % n;
         this.r[i] = Math.min(rMax, this.r[i] + (area * w[j + k]) / wsum / (Math.max(this.r[i], 1) * dT));

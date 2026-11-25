@@ -49,7 +49,13 @@ export const LAW_PARAMS = {
   surpriseAlpha: 0.08,// smoothing of unpredictability (about 12 symbols)
   doorAt: 0.55,       // unpredictability above which the door draws near (aimless wandering scores about 0.6-0.9;
                       // pacing, circling or a square route 0.1-0.4; walking straight or standing near 0)
-  doorRise: 0.035, doorFade: 0.05, // per second
+  // The door is the law showing itself (the author, 2026-11-25: the door is the rule of this game made manifest: what
+  // people take, in the thing they made, for an intelligence, secret and sacred). So it no longer comes for the
+  // unpredictable, which in first person was everybody, forty-seven seconds in, every walk. It comes when the law
+  // acts: each judgement in which the law changes itself stirs the door for doorStir seconds, during which it grows
+  // more manifest; left alone it fades. A law that has no cause to act keeps its door to itself.
+  doorStir: 10, doorStirMax: 25,   // seconds of growing per judgement that changed the law, and the most that can be owed
+  doorRise: 0.08, doorFade: 0.03,  // per second (0.035 and 0.05 when it followed unpredictability)
   doorEnter: 0.5,     // how manifest the door must be to be walked through
   doorReach: 0.9,     // cells
   // the imp
@@ -79,6 +85,7 @@ export class Law {
     // prediction
     this.symbols = []; this.counts = new Map(); this.lastSymbolT = null; this.symbolFrom = null;
     this.U = 0; this.seen = 0;
+    this.stir = 0; // seconds for which the door will go on growing (see doorStir)
     // the door
     this.door = null; // { x, y, m }
     this.imp = { jumps: 0, pending: null, lureOffset: null, luring: false }; this.events = []; this.lastMercy = -1e9;
@@ -174,6 +181,8 @@ export class Law {
     }
     this.apply();
     this.history.push(...events);
+    // the law has changed itself: for a while, it shows
+    if (events.length) { this.stir = Math.min(p.doorStirMax, this.stir + p.doorStir); this.events.push({ t: 'door', what: 'stirred', by: events.map((e) => e.because).filter((b, i, a) => a.indexOf(b) === i).join('+') }); }
     this.win = this.freshWindow(); this.mark = now;
     return events;
   }
@@ -207,14 +216,16 @@ export class Law {
   }
 
   // ---------- the door, and the imp in it ----------
-  // The door appears for the unpredictable and fades for the predictable (U, above). Where it stands is the imp's game:
+  // The door appears while the law is stirred (it has just changed itself: judge()) and fades when it is not. (U, above,
+  // is still measured and shown to the designer, but decides nothing now.) Where it stands is the imp's game:
   //   come near it, and it jumps away, to the far side of the space, by the wall;
   //   let it fall far out of reach, and it drifts back towards the wall nearest you, to draw you on;
   //   but it is not always quick enough: each time it is about to jump it may be late (more often the more it has
   //   jumped already, as it tires), and then you can reach it.
   // Returns 'enter' when the human walks through it.
   tickDoor(dt, body, space, now) {
-    const p = this.p, rising = this.U > p.doorAt, imp = this.imp;
+    const p = this.p, rising = this.stir > 0, imp = this.imp;
+    if (rising) this.stir = Math.max(0, this.stir - dt);
     if (!this.door && rising) {
       // somewhere away from the human, often beyond the wall
       for (let tries = 0; tries < 20; tries++) {
@@ -288,7 +299,7 @@ export class Law {
   state() {
     return {
       lever: Object.fromEntries(Object.entries(this.lever).map(([k, v]) => [k, r2(v)])),
-      pBirth: this.pBirth.map(r2), pSurvive: this.pSurvive.map(r2), U: r2(this.U), seen: this.seen,
+      pBirth: this.pBirth.map(r2), pSurvive: this.pSurvive.map(r2), U: r2(this.U), seen: this.seen, stir: r2(this.stir),
       door: this.door ? { x: r2(this.door.x), y: r2(this.door.y), m: r2(this.door.m) } : { m: 0 },
       imp: { jumps: this.imp.jumps, pLate: r2(this.pLate()), pending: this.imp.pending ? (this.imp.pending.late ? 'late' : 'quick') : null, luring: this.imp.luring },
       history: this.history.slice(-30),
